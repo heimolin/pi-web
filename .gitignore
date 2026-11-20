@@ -1,0 +1,19 @@
+# 依赖与构建产物
+node_modules/
+*.log
+nohup.out
+
+# 本机私有配置与凭据（内含密码/密钥，切勿提交）
+config.json
+config.local.json
+config.env
+.env
+*.key
+*.pem
+data/
+
+# 临时与编辑器
+.artifacts/
+.cache/
+*.bak
+.DS_Store

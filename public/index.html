@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>pi-web</title>
+<link rel="stylesheet" href="/vendor/xterm.css" />
+<link rel="stylesheet" href="/app.css" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Ctext x='16' y='22' font-size='17' font-family='monospace' fill='white' text-anchor='middle'%3Epi%3C/text%3E%3C/svg%3E" />
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="loginForm" class="login-card">
+    <h1>pi-web</h1>
+    <p class="muted" id="loginHint">请输入访问密码</p>
+    <input type="password" id="loginPassword" autocomplete="current-password" autofocus />
+    <button type="submit" class="btn primary">登录</button>
+    <div id="loginError" class="error hidden">密码错误</div>
+  </form>
+</div>
+
+<div id="app" class="app hidden">
+  <header class="topbar">
+    <button class="icon-btn menu-btn" id="menuBtn" title="菜单 / 侧栏">☰</button>
+    <div class="brand">pi<span>-web</span></div>
+    <div class="topbar-id">
+      <span class="topbar-session" id="topSession" title="当前会话">未打开会话</span>
+      <input id="topCwd" class="topbar-cwd" list="wsOptions" spellcheck="false" autocomplete="off" placeholder="工作目录" title="工作区目录（可输入，回车切换）：切换后文件面板 / 终端 / 新建会话都用它；当前会话会脱离（它的 pi 进程仍在运行，从列表可再打开）" />
+    </div>
+    <div class="grow"></div>
+    <select id="modelSelect" class="sel" title="模型"></select>
+    <select id="thinkingSelect" class="sel" title="思考强度"></select>
+    <select id="steeringSelect" class="sel narrow" title="引导队列模式">
+      <option value="all">引导: 全部</option>
+      <option value="one-at-a-time">引导: 逐条</option>
+    </select>
+    <span class="ctx" id="ctxInfo" title="上下文占用 / tokens / 费用"></span>
+    <span class="dot" id="statusDot" title="状态"></span>
+    <button class="icon-btn" id="themeBtn" title="切换主题">◐</button>
+  </header>
+
+  <nav class="rail">
+    <button class="rail-btn active" data-tab="chat" title="会话"><svg viewBox="0 0 24 24"><path d="M20 15a3 3 0 0 1-3 3H8l-4 3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/></svg>会话</button>
+    <button class="rail-btn" data-tab="files" title="文件"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>文件</button>
+    <button class="rail-btn" data-tab="term" title="终端"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10l2 2-2 2M12 14h5"/></svg>终端</button>
+    <button class="rail-btn" data-tab="settings" title="设置"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.3"/><circle cx="9" cy="17" r="2.3"/></svg>设置</button>
+  </nav>
+
+  <aside class="sidebar" id="sidebar">
+    <!-- 会话 -->
+    <section class="side-panel" data-panel="chat">
+      <div class="side-head">
+        <button class="btn primary sm" id="newSessionBtn">新建会话</button>
+        <input id="sessionSearch" class="grow" placeholder="搜索会话" />
+        <button class="btn sm" id="sessionRefreshBtn" title="刷新列表">↻</button>
+        <button class="btn sm" id="selModeBtn" title="多选会话，可批量删除 / 关闭进程">多选</button>
+      </div>
+      <div class="chips" id="wsChips"></div>
+      <div class="batchbar hidden" id="batchBar"></div>
+      <div class="list" id="sessionList"></div>
+    </section>
+    <!-- 文件 -->
+    <section class="side-panel hidden" data-panel="files">
+      <div class="side-head">
+        <input id="fsRoot" class="path-input grow" list="wsOptions" placeholder="工作区路径（可直接输入，回车跳转）" spellcheck="false" autocomplete="off" />
+        <button class="btn sm" id="fsGoBtn" title="跳转到此路径">↵</button>
+        <button class="btn sm" id="fsMkdirBtn" title="新建目录">+目录</button>
+      </div>
+      <div class="side-sub" id="fsPathLabel"></div>
+      <div class="fs-search"><input id="fsSearch" class="grow" placeholder="搜索文件名" /></div>
+      <div class="list" id="fsTree"></div>
+    </section>
+    <!-- 设置 -->
+    <section class="side-panel hidden" data-panel="settings">
+      <div class="side-head">配置与状态</div>
+      <div class="list" id="settingsNav"></div>
+    </section>
+    <!-- 终端 -->
+    <section class="side-panel hidden" data-panel="term">
+      <div class="side-head">
+        <button class="btn primary sm" id="termNewBtn">新建终端</button>
+      </div>
+      <div class="side-sub" id="termInfo"></div>
+    </section>
+  </aside>
+
+  <main class="main" id="main">
+    <!-- 会话 -->
+    <section class="panel hidden" data-panel="chat">
+      <div class="panel-bar">
+        <span id="sessionTitle" class="panel-title">未打开会话</span>
+        <span class="muted" id="sessionMeta"></span>
+        <div class="grow"></div>
+        <div class="bar-group">
+          <button class="btn sm" id="renameBtn" title="重命名当前会话">重命名</button>
+          <button class="btn sm" id="forkBtn" title="从某个分支开新会话">Fork</button>
+          <button class="btn sm" id="cloneBtn" title="复制会话（含子会话）">克隆</button>
+          <button class="btn sm" id="treeBtn" title="查看分支树">分支树</button>
+          <button class="btn sm" id="compactBtn" title="压缩上下文">压缩</button>
+        </div>
+        <span class="bar-sep"></span>
+        <div class="bar-group">
+          <label class="chk" title="上下文接近满时自动压缩"><input type="checkbox" id="autoCompactChk" />自动压缩</label>
+          <label class="chk" title="请求失败时自动重试"><input type="checkbox" id="autoRetryChk" />自动重试</label>
+        </div>
+        <span class="bar-sep"></span>
+        <div class="bar-group">
+          <button class="btn sm" id="copyLastBtn" title="复制最后一次助手回复">复制回复</button>
+          <button class="btn sm" id="exportBtn" title="导出为 HTML">导出</button>
+          <button class="btn sm" id="clearQueueBtn" title="清空引导/追加队列">清队列</button>
+        </div>
+        <span class="bar-sep"></span>
+        <button class="btn sm danger" id="closeSessionBtn" title="关闭该会话的 pi 进程（会话文件保留）">关闭进程</button>
+      </div>
+      <div class="transcript" id="transcript"></div>
+      <div class="extbar hidden" id="extBar"></div>
+      <div class="retrybar hidden" id="retryBar"></div>
+      <div class="queuepanel hidden" id="queuePanel">
+        <div class="qp-head">
+          <span class="qp-title">待执行队列</span>
+          <span class="qp-chips" id="queueChips"></span>
+          <span class="grow"></span>
+          <button class="linkish neutral" id="queueToggleBtn" title="展开/收起队列详情">收起</button>
+          <button class="linkish danger" id="queueClearBtn" title="清空全部引导/追加内容">清空队列</button>
+        </div>
+        <div class="qp-list" id="queueList"></div>
+        <div class="qp-note">队列存在 pi 进程里：关掉页面不会丢，重新打开会话会重新列出，会按顺序继续执行（“清空队列”会把内容送回输入框；关闭该 pi 进程会把队列一并丢弃）。</div>
+      </div>
+      <div class="composer">
+        <button class="jump-latest hidden" id="jumpLatest" title="回到最新消息（你向上翻阅时已暂停自动跟随）">↓ 回到最新</button>
+        <div class="attach-row" id="attachRow"></div>
+        <textarea id="input" rows="3" placeholder="输入消息，Enter 发送 / Shift+Enter 换行；/ 触发命令；! 开头直接执行 bash"></textarea>
+        <div class="composer-bar">
+          <button class="btn sm" id="attachBtn" title="添加图片附件">图片</button>
+          <span class="runstate off" id="runState">未打开会话</span>
+          <span class="muted" id="cmdHint"></span>
+          <div class="grow"></div>
+          <div class="bar-group">
+            <button class="btn sm" id="followupBtn" title="排队到本次任务完成后">追加</button>
+            <button class="btn sm" id="steerBtn" title="运行中插话">引导</button>
+            <button class="btn danger sm" id="abortBtn" title="中止当前运行">停止</button>
+          </div>
+          <button class="btn primary" id="sendBtn">发送</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 文件 -->
+    <section class="panel hidden" data-panel="files">
+      <div class="panel-bar">
+        <span id="filePath" class="panel-title">—</span>
+        <div class="grow"></div>
+        <div class="bar-group">
+          <label class="btn sm" title="上传文件到当前目录"><input type="file" id="fileUpload" multiple hidden />上传到此目录</label>
+          <button class="btn sm" id="fileNewBtn" title="在当前目录新建文件">新建文件</button>
+          <button class="btn sm" id="fileSaveBtn" title="保存当前文件">保存</button>
+        </div>
+        <span class="bar-sep"></span>
+        <div class="bar-group">
+          <button class="btn sm" id="fileDownloadBtn" title="下载当前文件">下载</button>
+          <button class="btn sm" id="fileRenameBtn" title="重命名当前文件">重命名</button>
+          <button class="btn sm danger" id="fileDeleteBtn" title="删除当前文件">删除</button>
+        </div>
+      </div>
+      <div class="fileview" id="fileView"><div class="empty">从左侧选择文件</div></div>
+    </section>
+
+    <!-- 终端 -->
+    <section class="panel hidden" data-panel="term">
+      <div class="panel-bar">
+        <span class="panel-title">本地终端</span>
+        <input id="termCwd" class="path-input" list="wsOptions" placeholder="终端工作目录（可直接输入）" spellcheck="false" autocomplete="off" />
+        <button class="btn sm" id="termOpenBtn" title="在此目录重新打开终端">打开</button>
+        <div class="grow"></div>
+        <div class="bar-group">
+          <button class="btn sm" id="termClearBtn" title="清空终端显示">清屏</button>
+          <button class="btn sm danger" id="termKillBtn" title="关闭这个 shell">关闭</button>
+        </div>
+      </div>
+      <div class="terminal" id="terminalBox"></div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="panel hidden" data-panel="settings">
+      <div class="panel-bar"><span class="panel-title" id="settingsTitle">设置</span><div class="grow"></div><button class="btn sm primary" id="settingsSaveBtn" title="写回配置文件">保存</button></div>
+      <div class="settings" id="settingsBody"></div>
+    </section>
+  </main>
+</div>
+
+<div class="nav-backdrop" id="navBackdrop"></div>
+<div class="modal-host hidden" id="modalHost"><div class="modal" id="modal"></div></div>
+<div class="toast-host" id="toastHost"></div>
+
+<datalist id="wsOptions"></datalist>
+
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

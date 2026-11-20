@@ -1,0 +1,28 @@
+[Unit]
+Description=pi-web - 在浏览器中控制本地 pi
+Documentation=file://__WORKDIR__/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__WORKDIR__
+# node 与 pi 所在目录必须在 PATH 里（pi-web 会 fork pi 子进程）
+Environment=PATH=__BINDIR__:__PI_DIR__:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# pi-web 用 HOME 定位 ~/.pi（配置目录、会话目录）
+Environment=HOME=__HOME__
+# 监听/鉴权/工作区等部署参数放在 __WORKDIR__/config.env（推荐）或 config.json
+# 优先级：命令行参数 > 环境变量 > config.json > 内置默认值。示例见 config.env.example
+EnvironmentFile=-__WORKDIR__/config.env
+#Environment=PI_WEB_HOST=0.0.0.0
+#Environment=PI_WEB_PORT=8787
+#Environment=PI_WEB_PASSWORD=change-me
+ExecStart=__NODE__ __WORKDIR__/server.js
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+# 注意：不要加 NoNewPrivileges / ProtectSystem=strict，node-pty 创建终端会失败
+
+[Install]
+WantedBy=multi-user.target
