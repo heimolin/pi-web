@@ -161,6 +161,35 @@ input.path-input { background: var(--panel-2); padding: 4px 8px; font-family: va
 #termCwd { width: 250px; }
 input.path-input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
 
+/* 路径输入框 + 自绘下拉箭头（点开列当前目录下的子目录） */
+.path-suggest-wrap { position: relative; display: flex; align-items: center; flex: 0 1 auto; min-width: 0; }
+.path-suggest-wrap.path-grow { flex: 1 1 auto; }
+.path-suggest-wrap > input { flex: 1 1 auto; min-width: 0; padding-right: 24px; }
+.path-caret {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 17px; height: 17px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--muted);
+  font: 11px/1 var(--sans); cursor: pointer; transition: background var(--dur), color var(--dur);
+}
+.path-caret:hover { background: var(--panel-3); color: var(--text); }
+/* 目录下拉面板（贴在输入框下面，高过弹窗） */
+.dirsuggest {
+  position: fixed; z-index: 90; overflow: auto; padding: 4px;
+  background: var(--panel); border: 1px solid var(--border-strong); border-radius: var(--r);
+  box-shadow: var(--shadow-2);
+}
+.dirsuggest .ds-head {
+  position: sticky; top: 0; z-index: 1; padding: 6px 8px 3px;
+  font: 11px/1.4 var(--mono); color: var(--muted); background: var(--panel);
+}
+.dirsuggest .ds-note { padding: 7px 9px; font-size: 12px; color: var(--muted); word-break: break-all; }
+.ds-item { display: flex; gap: 8px; align-items: baseline; padding: 5px 8px; border-radius: var(--r-sm); cursor: pointer; }
+.ds-item:hover, .ds-item.on { background: var(--panel-3); }
+.ds-name { font: 12.5px var(--mono); color: var(--text); white-space: nowrap; }
+.ds-name::before { content: "▸ "; color: var(--muted); }
+.ds-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--mono); color: var(--muted); }
+.ds-badge { flex: none; font: 10px/1 var(--mono); color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 3px 6px; }
+
 /* 普通复选框（表单里用） */
 input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; min-height: 0; padding: 0; cursor: pointer; }
 
@@ -324,6 +353,8 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 }
 .msg { max-width: 100%; }
 .msg .who { font: 11px/1 var(--mono); letter-spacing: .02em; color: var(--muted); margin-bottom: 5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+/* 每条消息/事件的时间（年月日时分秒） */
+.msg .who .when { margin-left: auto; font-variant-numeric: tabular-nums; opacity: .9; }
 .msg .body { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r); padding: 10px 13px; overflow-wrap: anywhere; box-shadow: var(--shadow-1); }
 .msg.user .body { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 22%, var(--border)); box-shadow: none; }
 .msg.system .body, .msg.divider .body { background: var(--panel-2); color: var(--muted); font-size: 12.5px; }
@@ -359,12 +390,20 @@ details[open] > .thinking { border-left-width: 3px; }
 .toolcard .toolname { font-weight: 700; color: var(--text); }
 .toolcard .args { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .toolcard pre { margin: 0; padding: 9px; max-height: 420px; overflow: auto; font: 12px/1.5 var(--mono); white-space: pre-wrap; background: var(--panel); border-top: 1px solid var(--border); }
+.toolcard > summary .when { flex: none; font-variant-numeric: tabular-nums; opacity: .85; }
+/* 工具结果里的图片：缩略图，点开大图 */
+.tool-imgs { display: flex; flex-wrap: wrap; gap: 8px; padding: 9px; background: var(--panel); border-top: 1px solid var(--border); }
+.tool-img { max-width: 300px; max-height: 220px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--panel-2); cursor: zoom-in; }
+.msg .body > .tool-img { margin: 4px 0; }
 .toolcard.err { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 .badge { font: 10px/1 var(--mono); font-variant-numeric: tabular-nums; border: 1px solid var(--border); border-radius: 999px; padding: 3px 7px; color: var(--muted); background: var(--panel-2); }
 .badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 38%, var(--border)); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
 .badge.err { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 38%, var(--border)); background: var(--danger-soft); }
 .badge.run { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); animation: pulse 1.1s infinite; }
-.inline-img { max-width: 320px; max-height: 240px; border: 1px solid var(--border); border-radius: var(--r-sm); margin: 4px 0; box-shadow: var(--shadow-1); }
+.inline-img { max-width: 320px; max-height: 240px; border: 1px solid var(--border); border-radius: var(--r-sm); margin: 4px 0; box-shadow: var(--shadow-1); cursor: zoom-in; }
+/* 图片预览弹层 */
+.img-preview { text-align: center; max-width: 100%; }
+.preview-img { max-width: 100%; max-height: 72vh; border-radius: var(--r-sm); border: 1px solid var(--border); }
 
 /* ---------- 输入区 ---------- */
 .composer { position: relative; border-top: 1px solid var(--border); background: var(--panel); padding: 10px 12px; box-shadow: 0 -1px 3px rgba(16, 24, 40, .05); }
@@ -435,6 +474,10 @@ details[open] > .thinking { border-left-width: 3px; }
 .fileview textarea.code { width: 100%; min-height: 60vh; font: 12px/1.55 var(--mono); background: var(--panel); padding: 12px; box-shadow: var(--shadow-1); }
 .empty { color: var(--muted); padding: 26px; text-align: center; border: 1px dashed var(--border); border-radius: var(--r); background: var(--panel-2); }
 .transcript .empty { border: 0; background: transparent; padding: 40px 20px; font-size: 13px; }
+/* 历史没加载出来：给出原因和重试，不再误显示“还没有消息” */
+.histerr { text-align: center; border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); color: var(--text); }
+.transcript .histerr { border: 1px dashed color-mix(in srgb, var(--danger) 45%, var(--border)); background: var(--panel-2); padding: 26px; }
+.histerr-acts { display: flex; gap: 7px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
 /* 载入会话历史中的提示 */
 .loadhint {
   display: flex; align-items: center; gap: 9px; margin-bottom: 10px; padding: 11px 13px;
@@ -606,6 +649,7 @@ table.t tbody tr:hover td { background: var(--panel-2); }
   .topbar-id { order: 9; flex: 1 1 60%; min-width: 0; }   /* 第二行：工作目录占主体 */
   #themeBtn { order: 10; flex: none; }                    /* 主题按钮跟在它后面，不单独掉行 */
   .topbar-cwd { width: 100%; max-width: 100%; min-width: 0; font-size: 12px; }
+  .topbar-id .path-suggest-wrap { width: 100%; }
   #steeringSelect { display: none; }    /* 引导模式不常用，腾位置给模型/思考/状态灯 */
   .sel { max-width: 104px; flex: 0 1 auto; }
   .grow { display: none; }

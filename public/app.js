@@ -39,6 +39,17 @@ function shellSplit(s) {
 }
 
 const fmtTime = (ms) => new Date(ms).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+// 会话里每条消息/事件的时间戳：完整年月日时分秒
+const fmtStamp = (ms) => {
+  const n = Number(ms);
+  if (!n || !Number.isFinite(n)) return "";
+  const d = new Date(n);
+  if (isNaN(d)) return "";
+  const p = (x) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+};
+// 消息自带 timestamp（毫秒）；从会话文件重建的历史另有 _ts（条目时间）
+const msgTs = (m) => Number(m?.timestamp) || Number(m?._ts) || 0;
 const fmtAgo = (ms) => {
   const s = Math.max(0, (Date.now() - Number(ms || Date.now())) / 1000);
   if (s < 60) return "刚刚";
@@ -255,6 +266,8 @@ const S = {
   fsCurrentFile: null,
   saveAction: null,
   activeWorkspace: null,
+  // 会话历史来源：优先服务端读会话文件（快、不靠 pi），失败才退回 RPC get_messages
+  hist: { source: null, file: null, older: 0, cursor: null, error: null },
   settingsKey: localStorage.getItem("piweb.settings") || "runtime",
   terms: new Map(),
 };
@@ -350,18 +363,8 @@ class PiConn {
         queueBadgeRefresh();
         break;
       case "state":
-        S.current.state = m.state;
-        if (m.state) {
-          S.current.model = m.state.model ? `${m.state.model.provider}/${m.state.model.id}` : null;
-          S.current.thinkingLevel = m.state.thinkingLevel;
-          S.current.sessionFile = m.state.sessionFile || S.current.sessionFile;
-          S.current.sessionName = m.state.sessionName || null;
-          S.current.sessionId = m.state.sessionId || S.current.sessionId;
-          fillModelSelect(m.state.model);
-          fillThinkingSelect(m.state.thinkingLevel);
-          if (m.state.steeringMode) $("#steeringSelect").value = m.state.steeringMode;
-          if (typeof m.state.autoCompactionEnabled === "boolean") $("#autoCompactChk").checked = m.state.autoCompactionEnabled;
-        }
+        applyState(m.state);
+        if (m.state) { fillModelSelect(m.state.model); fillThinkingSelect(m.state.thinkingLevel); }
         paintSessionBar();
         break;
       case "cmd_result": {
@@ -395,6 +398,18 @@ function setstatus(kind) {
   const d = $("#statusDot");
   d.className = "dot " + kind;
   paintRunState(kind);
+}
+
+/** get_state 的结果归一到 S.current（ws 推的 state 和主动调用都走这里） */
+function applyState(state) {
+  if (!S.current) return;
+  S.current.state = state || S.current.state;
+  const st = state || {};
+  S.current.model = st.model ? `${st.model.provider}/${st.model.id}` : S.current.model || null;
+  if (st.thinkingLevel !== undefined) S.current.thinkingLevel = st.thinkingLevel;
+  if (st.sessionFile) S.current.sessionFile = st.sessionFile;
+  if (st.sessionName !== undefined) S.current.sessionName = st.sessionName || null;
+  if (st.sessionId) S.current.sessionId = st.sessionId;
 }
 
 /** “停止”只在真的在跑任务时可点；同时把运行状态写成一个显式标签 */
@@ -756,6 +771,160 @@ function renderWorkspaceOptions() {
   for (const o of workspaceCandidates()) dl.append(h("option", { value: o.value, label: o.label }, `${o.value} — ${o.label}`));
 }
 
+/* ---------------- 路径输入框的目录下拉 ----------------
+   原生 datalist 只会重复已知工作区，输入 /root/ 再点箭头什么也不给。
+   这里换成自己的下拉：输入什么路径就列那个目录下的子目录（末段当前缀），
+   点箭头/方向键都能开，选中就是那个目录。 */
+const DS = { box: null, input: null, items: [], idx: -1, timer: 0, seq: 0 };
+
+function dsEnsure() {
+  if (DS.box) return DS.box;
+  DS.box = h("div.dirsuggest.hidden");
+  document.body.append(DS.box);
+  const reposition = () => { if (DS.input && !DS.box.classList.contains("hidden")) dsPosition(); };
+  window.addEventListener("resize", reposition);
+  document.addEventListener("scroll", reposition, true);
+  document.addEventListener("click", (e) => {
+    if (!DS.box || DS.box.classList.contains("hidden")) return;
+    if (DS.box.contains(e.target) || DS.input === e.target) return;
+    if (e.target.closest(".path-caret")) return;
+    dsClose();
+  }, true);
+  return DS.box;
+}
+
+function dsPosition() {
+  if (!DS.input || !DS.box) return;
+  const r = DS.input.getBoundingClientRect();
+  const w = Math.max(220, Math.min(r.width || 240, window.innerWidth - 16));
+  DS.box.style.width = `${w}px`;
+  DS.box.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+  DS.box.style.top = `${r.bottom + 4}px`;
+  DS.box.style.maxHeight = `${Math.max(140, window.innerHeight - r.bottom - 16)}px`;
+}
+
+function dsClose() {
+  if (!DS.box) return;
+  DS.box.classList.add("hidden");
+  DS.box.innerHTML = "";
+  DS.items = [];
+  DS.idx = -1;
+  DS.input = null;
+}
+
+function dsRow(input, item, note = "") {
+  return h("div.ds-item", {
+    onmousedown: (e) => e.preventDefault(),                 // 不让输入框先失焦（blur 会关掉下拉）
+    onclick: (e) => { e.preventDefault(); e.stopPropagation(); dsPick(input, item); },
+  },
+    h("span.ds-name", {}, item.name || basename(item.path)),
+    h("span.ds-path", {}, item.path),
+    note ? h("span.ds-badge", {}, note) : null,
+  );
+}
+
+async function dsShow(input, opts = {}) {
+  DS.input = input;
+  const box = dsEnsure();
+  const seq = ++DS.seq;
+  const raw = String(input.value || "").trim();
+  let d = null, err = null;
+  try {
+    d = await api(`/api/fs/dirs?path=${encodeURIComponent(raw)}&limit=400`);
+  } catch (e) {
+    err = e;
+  }
+  if (DS.seq !== seq || DS.input !== input) return;   // 输入框已换 / 已有更新的请求
+  box.innerHTML = "";
+  DS.items = [];
+  DS.idx = -1;
+  if (err) {
+    const alt = workspaceCandidates();
+    box.append(h("div.ds-note", {}, `${err.message || err}${alt.length ? "；先给几个已知目录：" : ""}`));
+    for (const o of alt.slice(0, 20)) { const it = { path: o.value, name: basename(o.value) }; DS.items.push(it); box.append(dsRow(input, it, o.label)); }
+  } else {
+    const ws = (d.workspaces || []).filter((w) => !raw || inWs(w.path, d.path) || inWs(d.path, w.path));
+    if (!d.entries.length && ws.length) {
+      box.append(h("div.ds-head", {}, "工作区"));
+      for (const w of ws) { DS.items.push({ path: w.path, name: basename(w.path) }); box.append(dsRow(input, { path: w.path, name: basename(w.path) }, "工作区")); }
+    } else {
+      if (ws.length) {
+        box.append(h("div.ds-head", {}, "工作区"));
+        for (const w of ws.slice(0, 6)) { DS.items.push({ path: w.path, name: basename(w.path) }); box.append(dsRow(input, { path: w.path, name: basename(w.path) }, "工作区")); }
+      }
+      if (d.parent && d.parent !== d.path) { const up = { path: d.parent, name: ".." }; DS.items.push(up); box.append(dsRow(input, up, "上一级")); }
+      box.append(h("div.ds-head", {}, `${d.path} · ${d.entries.length} 个目录${d.truncated ? "（已截断，输入更长的前缀缩小范围）" : ""}`));
+      for (const e of d.entries) { DS.items.push(e); box.append(dsRow(input, e)); }
+    }
+  }
+  box.classList.remove("hidden");
+  dsPosition();
+  if (opts.selectFirst) dsMove(1);   // ↓ / 点箭头 开开下拉：先高亮第一项，接着按 Enter 就能选
+}
+
+function dsMove(delta) {
+  if (!DS.items.length) return;
+  DS.idx = Math.max(0, Math.min(DS.items.length - 1, DS.idx + delta));
+  DS.box.querySelectorAll(".ds-item").forEach((el, i) => el.classList.toggle("on", i === DS.idx));
+  DS.box.querySelectorAll(".ds-item")[DS.idx]?.scrollIntoView?.({ block: "nearest" });
+}
+
+function dsPick(input, item) {
+  input.value = item.path;
+  dsClose();
+  if (input.dataset.dsNoApply !== "1") input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function dsKeys(e, input) {
+  const open = !!DS.box && !DS.box.classList.contains("hidden") && DS.input === input;
+  if (e.key === "ArrowDown" && !open && input.dataset.dsArrowOpen === "1") {
+    e.preventDefault(); e.stopImmediatePropagation();
+    dsShow(input, { selectFirst: true });
+    return;
+  }
+  if (!open) return;
+  if (e.key === "ArrowUp") { e.preventDefault(); e.stopImmediatePropagation(); dsMove(-1); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); e.stopImmediatePropagation(); dsMove(1); }
+  else if (e.key === "Enter" && DS.idx >= 0) { e.preventDefault(); e.stopImmediatePropagation(); dsPick(input, DS.items[DS.idx]); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); dsClose(); }
+}
+
+function attachDirSuggest(input, { apply = true } = {}) {
+  if (!input || input.__dsAttached) return null;
+  input.__dsAttached = true;
+  input.removeAttribute("list");        // 原生 datalist 换成自绘下拉
+  input.dataset.dsNoApply = apply ? "0" : "1";
+  input.dataset.dsArrowOpen = "1";
+  input.title = `${input.title || ""} · 点右侧 ▾ 或按 ↓ 列出这个目录下的子目录`.trim();
+  const wrap = h("div.path-suggest-wrap");
+  if (input.classList.contains("grow")) wrap.classList.add("path-grow");   // 不用 .grow：窄屏下 .grow 会被 CSS 隐藏
+  if (input.style && input.style.width === "100%") wrap.style.width = "100%";
+  input.parentNode.insertBefore(wrap, input);
+  wrap.append(input);
+  const caret = h("button.path-caret", { type: "button", title: "列出这个目录下的子目录" }, "▾");
+  caret.addEventListener("mousedown", (e) => e.preventDefault());
+  caret.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (DS.input === input && DS.box && !DS.box.classList.contains("hidden")) { dsClose(); return; }
+    input.focus();
+    dsShow(input, { selectFirst: true });
+  });
+  wrap.append(caret);
+  input.addEventListener("focus", () => dsShow(input));
+  input.addEventListener("input", () => { clearTimeout(DS.timer); DS.timer = setTimeout(() => dsShow(input), 200); });
+  input.addEventListener("blur", () => setTimeout(() => { if (DS.input === input) dsClose(); }, 200));
+  input.addEventListener("keydown", (e) => dsKeys(e, input));
+  return wrap;
+}
+
+/** 顶栏、文件面板、终端、新建会话弹窗里的路径框都接上目录下拉 */
+function wirePathInputs() {
+  attachDirSuggest($("#topCwd"));
+  attachDirSuggest($("#fsRoot"));
+  attachDirSuggest($("#termCwd"), { apply: false });
+}
+
 const isOutsideError = (e) => (e?.code || e?.data?.code) === "outside_workspace";
 // 某个 cwd 是否属于某个工作区（含子目录）
 const inWs = (cwd, ws) => !!ws && (cwd === ws || String(cwd || "").startsWith(ws.replace(/\/+$/, "") + "/"));
@@ -888,6 +1057,7 @@ async function newSessionDialog() {
   };
 
   const wrap = h("div", {}, form, errLine);
+  attachDirSuggest(wrap.querySelector("#nsCwd"), { apply: false });
   wrap.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target.matches("input") && !e.target.matches("[type=checkbox]")) { e.preventDefault(); launch(); }
   });
@@ -936,28 +1106,64 @@ function unhideDir(p) {
 async function afterAttach() {
   const c = S.conn;
   if (!c) return;
-  // 大会话的 get_messages + 渲染要上秒，先给个载入提示，别让人觉得“没打开会话”
-  if (!$("#transcript").querySelector(".msg, .empty, .loadhint")) paintLoading("正在载入会话历史…");
+  // 大会话的历史要上秒，先给个载入提示，别让人觉得“没打开会话”
+  if (!$("#transcript").querySelector(".msg, .empty, .loadhint, .histerr")) paintLoading("正在载入会话历史…");
   try {
-    const [msgs, models, levels, cmds, stats] = await Promise.all([
-      c.cmd({ type: "get_messages" }).catch(() => ({ messages: [] })),
+    const [models, levels, cmds, st] = await Promise.all([
       c.cmd({ type: "get_available_models" }).catch(() => ({ models: [] })),
       c.cmd({ type: "get_available_thinking_levels" }).catch(() => ({ levels: ["off"] })),
       c.cmd({ type: "get_commands" }).catch(() => ({ commands: [] })),
-      c.cmd({ type: "get_session_stats" }).catch(() => null),
+      // 先拿一次 get_state：拿到当前会话文件（fork/clone 后会变），历史才能读到对的文件
+      c.cmd({ type: "get_state" }, 60_000).catch(() => null),
     ]);
     S.models = models.models || [];
     S.levels = levels.levels || ["off"];
     S.commands = cmds.commands || [];
-    fillModelSelect(S.current?.state?.model);
-    fillThinkingSelect(S.current?.state?.thinkingLevel);
-    renderMessages(msgs.messages || []);
-    paintStats(stats);
+    if (st) applyState(st);
+    fillModelSelect(st?.model || S.current?.state?.model);
+    fillThinkingSelect(st?.thinkingLevel || S.current?.state?.thinkingLevel);
+    await loadHistory(c);
+    c.cmd({ type: "get_session_stats" }, 120_000).then(paintStats).catch(() => {});
     if (S.current?.state?.steeringMode) $("#steeringSelect").value = S.current.state.steeringMode;
     if (typeof S.current?.state?.autoCompactionEnabled === "boolean") $("#autoCompactChk").checked = S.current.state.autoCompactionEnabled;
     setstatus(S.current?.streaming || S.current?.busy || S.current?.state?.isStreaming ? "run" : "idle");
   } catch (e) { toast(e.message, "err"); }
   clearLoading();
+}
+
+/* ---------------- 会话历史 ----------------
+   长会话的 RPC get_messages 要几十秒、响应几十 MB，浏览器等不到就会误显示“还没有消息”。
+   默认走服务端的 /api/sessions/messages（直接读会话文件，图片另取），比 RPC 快两个量级；
+   没有会话文件（临时会话）或读不通时才退回 get_messages。 */
+const HIST_PAGE = 300;
+
+async function loadHistory(c) {
+  S.hist = { source: null, file: null, older: 0, cursor: null, error: null, fileError: null, fetching: false };
+  if (!c) return;
+  // 会话文件：pi 报的当前文件优先；get_state 没通时用“就是从哪个文件打开的”（meta.openedSession）
+  const file = S.current?.sessionFile || S.current?.openedSession;
+  if (file) {
+    try {
+      const d = await api(`/api/sessions/messages?path=${encodeURIComponent(file)}&limit=${HIST_PAGE}`);
+      S.hist = { source: "file", file: d.file, older: d.olderCount || 0, cursor: d.oldestEntryId || null, error: null, fileError: null, fetching: false };
+      renderMessages(d.messages || []);
+      if (d.olderCount) paintLoading(`历史共 ${d.totalMessages} 条，已画最近 ${(d.messages || []).length} 条…`);
+      return;
+    } catch (e) {
+      S.hist.fileError = e.message;
+    }
+  }
+  try {
+    const msgs = await c.cmd({ type: "get_messages" }, 180_000);
+    S.hist.source = "rpc";
+    renderMessages(msgs.messages || []);
+    if (S.hist.fileError) toast(`读会话文件失败（${S.hist.fileError}），已改从 pi 进程取历史`);
+  } catch (e) {
+    S.hist.error = e.message || String(e);
+    if (S.hist.fileError) S.hist.error += `（读会话文件也不通：${S.hist.fileError}）`;
+    clearLoading();
+    renderInto([]);   // 由 renderInto 画错误块（不会抹掉正在流式输出的那条）
+  }
 }
 
 /* ---------------- session bar / model selects ---------------- */
@@ -1091,8 +1297,9 @@ function paintStats(st) {
 function clearTranscript() {
   $("#transcript").innerHTML = "";
   live = null;
-  pinnedTop = 0;    // 切会话时重置位置基准（否则接入瞬间的增量会误判成“用户上翻了”）
+  pinnedTop = 0;    // 切会话时重置位置基准（否则接入瞬间的增量误判成“用户上翻了”）
   S.older = [];
+  S.hist = { source: null, file: null, older: 0, cursor: null, error: null, fileError: null, fetching: false };
 }
 
 /* ---------------- 自动跟随最新消息 ----------------
@@ -1135,7 +1342,50 @@ function msgShell(role, label) {
   return el;
 }
 
-function toolCardEl(name, args, toolCallId) {
+/** 消息头右侧的完整时间（年月日时分秒） */
+function addStamp(el, ts) {
+  if (!ts) return;
+  const who = el.querySelector(".who");
+  if (!who || who.querySelector(".when")) return;
+  who.append(h("span.when", { title: new Date(ts).toLocaleString() }, fmtStamp(ts)));
+}
+
+/** 图片块的地址：历史消息用 ref（服务端从会话文件现取，不进历史 JSON），流式消息用内联 base64 */
+function imgSrc(b) {
+  if (!b) return "";
+  if (b.ref) {
+    const f = S.hist.file || S.current?.sessionFile;
+    if (f) return `/api/sessions/image?path=${encodeURIComponent(f)}&entry=${encodeURIComponent(b.ref.entry)}&index=${encodeURIComponent(b.ref.index)}`;
+    return "";
+  }
+  if (b.data) return `data:${b.mimeType || "image/png"};base64,${b.data}`;
+  return "";
+}
+
+/** 图片块 → 可点击预览的缩略图 */
+function imageThumb(b, title = "图片") {
+  const src = imgSrc(b);
+  const size = b?.bytes ? ` · ${bytes(Math.round((b.bytes * 3) / 4))}` : "";
+  if (!src) return h("span.badge", {}, `[${b?.mimeType || "image"}]`);
+  return h("img.tool-img", { src, alt: title, title: `${title}${size}（点击放大）`, onclick: () => openImagePreview(src, `${title}${size}`) });
+}
+
+function openImagePreview(src, title = "图片") {
+  if (!src) return toast("没有可预览的图片", "warn");
+  const body = h("div.img-preview", {}, h("img.preview-img", { src, alt: title }));
+  return openModal({
+    title,
+    body,
+    width: "min(1150px, 96vw)",
+    actions: [
+      { label: "新标签打开", onClick: () => window.open(src, "_blank", "noopener") },
+      { label: "下载", onClick: () => { const a = h("a", { href: src, download: basename(title) || "image" }); a.click(); } },
+      { label: "关闭", primary: true, onClick: () => closeModal(null) },
+    ],
+  });
+}
+
+function toolCardEl(name, args, toolCallId, ts) {
   const argText = (() => {
     if (!args) return "";
     const a = { ...args };
@@ -1144,9 +1394,12 @@ function toolCardEl(name, args, toolCallId) {
     return [main, extra.map((k) => `${k}=${JSON.stringify(a[k])}`).join(" ")].filter(Boolean).join(" ");
   })();
   const pre = h("pre", {}, "…");
+  const imgs = h("div.tool-imgs.hidden");
+  const when = h("span.when", { title: ts ? new Date(ts).toLocaleString() : "" }, fmtStamp(ts));
   const card = h("details.toolcard", { "data-toolcall": toolCallId || "" },
-    h("summary", {}, h("span.toolname", {}, name || "tool"), h("span.args", {}, argText), h("span.badge", {}, "运行中")),
+    h("summary", {}, h("span.toolname", {}, name || "tool"), h("span.args", {}, argText), h("span.badge", {}, "运行中"), when),
     pre,
+    imgs,
   );
   card.update = (text, kind) => {
     pre.textContent = text;
@@ -1155,8 +1408,24 @@ function toolCardEl(name, args, toolCallId) {
     badge.className = "badge " + (kind === "err" ? "err" : kind === "ok" ? "ok" : "");
     if (kind !== "run") card.open = false;
   };
+  card.setTs = (t) => {
+    if (!t) return;
+    when.textContent = fmtStamp(t);
+    when.title = new Date(t).toLocaleString();
+  };
+  card.setImages = (blocks) => {
+    imgs.innerHTML = "";
+    const list = (blocks || []).filter((c) => c && c.type === "image");
+    if (!list.length) { imgs.classList.add("hidden"); return; }
+    imgs.classList.remove("hidden");
+    list.forEach((b, i) => imgs.append(imageThumb(b, `${name || "工具"} 图片 ${i + 1}`)));
+  };
   return card;
 }
+
+/** 工具/消息内容里的图片块 */
+const imageBlocks = (content) => (Array.isArray(content) ? content : []).filter((c) => c && c.type === "image");
+const textOf = (content) => (Array.isArray(content) ? content : []).map((c) => (c.type === "text" ? c.text : c.type === "image" ? "" : `[${c.mimeType || c.type}]`)).join("\n");
 
 function renderMessage(m) {
   const wrap = document.createElement("div");
@@ -1167,8 +1436,9 @@ function renderMessage(m) {
       const parts = Array.isArray(m.content) ? m.content : [{ type: "text", text: m.content }];
       for (const p of parts) {
         if (p.type === "text") body.append(h("div", { html: md(p.text) }));
-        else if (p.type === "image") body.append(h("img.inline-img", { src: `data:${p.mimeType};base64,${p.data}` }));
+        else if (p.type === "image") body.append(imageThumb(p, "用户附图"));
       }
+      addStamp(el, msgTs(m));
       wrap.append(el);
       break;
     }
@@ -1178,30 +1448,38 @@ function renderMessage(m) {
       for (const c of m.content || []) {
         if (c.type === "text" && c.text.trim()) body.append(h("div", { html: md(c.text) }));
         else if (c.type === "thinking") body.append(h("details", { open: "" }, h("summary.muted", {}, "思考过程"), h("div.thinking", {}, c.thinking || "")));
-        else if (c.type === "toolCall") body.append(toolCardEl(c.name, c.arguments, c.id));
+        else if (c.type === "toolCall") body.append(toolCardEl(c.name, c.arguments, c.id, msgTs(m)));
       }
       if (m.errorMessage) body.append(h("div.error", {}, m.errorMessage));
       const u = m.usage;
       if (u) el.querySelector(".who").append(h("span.badge", {}, `in ${fmtNum(u.input)} out ${fmtNum(u.output)} $${(u.cost?.total || 0).toFixed(4)}`));
       if (m.stopReason === "aborted") el.querySelector(".who").append(h("span.badge.err", {}, "已中止"));
       if (m.stopReason === "error") el.querySelector(".who").append(h("span.badge.err", {}, "错误"));
+      addStamp(el, msgTs(m));
       wrap.append(el);
       break;
     }
     case "toolResult": {
+      const ts = msgTs(m);
+      const imgs = imageBlocks(m.content);
+      const text = textOf(m.content);
       const card = $(`[data-toolcall="${m.toolCallId}"]`);
-      const text = (m.content || []).map((c) => (c.type === "text" ? c.text : `[${c.mimeType}]`)).join("\n");
-      if (card?.update) card.update((m.isError ? "错误: " : "") + text, m.isError ? "err" : "ok");
-      else {
-        const card2 = toolCardEl(m.toolName || "result", null, m.toolCallId);
-        card2.update(text, m.isError ? "err" : "ok");
+      if (card?.update) {
+        card.update((m.isError ? "错误: " : "") + (text || (imgs.length ? "（图片结果）" : "")), m.isError ? "err" : "ok");
+        card.setImages?.(imgs);
+        card.setTs?.(ts);
+      } else {
+        const card2 = toolCardEl(m.toolName || "result", null, m.toolCallId, ts);
+        card2.update((m.isError ? "错误: " : "") + (text || (imgs.length ? "（图片结果）" : "")), m.isError ? "err" : "ok");
+        card2.setImages?.(imgs);
         card2.open = m.isError;
         wrap.append(card2);
       }
       break;
     }
     case "bashExecution": {
-      const card = toolCardEl(`bash $ ${m.command}`, null, "bash-" + (m.timestamp || Date.now()));
+      const ts = msgTs(m);
+      const card = toolCardEl(`bash $ ${m.command}`, null, "bash-" + (m.timestamp || Date.now()), ts);
       card.update(m.output || "(无输出)", m.exitCode ? "err" : "ok");
       card.open = true;
       wrap.append(card);
@@ -1212,15 +1490,25 @@ function renderMessage(m) {
       const el = msgShell("system", `扩展 · ${m.customType || ""}`);
       const txt = Array.isArray(m.content) ? m.content.map((c) => c.text || "").join("\n") : String(m.content ?? "");
       el.querySelector(".body").append(h("div", { html: md(txt) }));
+      for (const b of imageBlocks(m.content)) el.querySelector(".body").append(imageThumb(b, "扩展图片"));
+      addStamp(el, msgTs(m));
       wrap.append(el);
       break;
     }
-    case "compactionSummary":
-      wrap.append(h("div.msg.divider", {}, h("div.body", {}, h("b", {}, `上下文压缩（原 ${fmtNum(m.tokensBefore)} tokens）`), h("div.thinking", {}, m.summary || ""))));
+    case "compactionSummary": {
+      const el = msgShell("divider", "上下文压缩");
+      el.querySelector(".body").append(h("b", {}, `压缩前 ${fmtNum(m.tokensBefore)} tokens，下面是对话摘要`), h("div.thinking", {}, m.summary || ""));
+      addStamp(el, msgTs(m));
+      wrap.append(el);
       break;
-    case "branchSummary":
-      wrap.append(h("div.msg.divider", {}, h("div.body", {}, h("b", {}, "分支摘要"), h("div.thinking", {}, m.summary || ""))));
+    }
+    case "branchSummary": {
+      const el = msgShell("divider", "分支摘要");
+      el.querySelector(".body").append(h("b", {}, "刚离开的分支小结"), h("div.thinking", {}, m.summary || ""));
+      addStamp(el, msgTs(m));
+      wrap.append(el);
       break;
+    }
     case "system":
       break;
     default:
@@ -1248,21 +1536,39 @@ function renderInto(msgs) {
     for (const el of renderMessage(m)) t.append(el);
   }
   if (keep) t.append(keep);
+  else if (!msgs.length && !S.older.length && S.hist.error) t.append(historyErrorEl(S.hist.error));
   else if (!msgs.length && !S.older.length) t.append(h("div.empty", {}, "会话已打开，还没有消息——在下方输入内容即可开始。"));
   if (S.follow) t.scrollTop = t.scrollHeight;
   else t.scrollTop = Math.max(0, Math.min(prevTop, t.scrollHeight - t.clientHeight));   // 在向上翻历史时重画，保持原来看的位置
   pinnedTop = t.scrollTop;
 }
 
-/* 大会话：先画最近几条，更早的分块在后台补到顶部（用户向上翻时自动暂停，不抢位置） */
+/** 历史没加载出来：把原因说清楚，给重试按钮（以前这里会误显示“还没有消息”，看着像历史丢了） */
+function historyErrorEl(msg) {
+  return h("div.empty.histerr", {},
+    h("div", {}, "会话历史没加载出来：", msg || "未知错误"),
+    h("div.muted", { style: "margin-top:8px;font-size:12.5px" },
+      "历史没丢，就在会话文件里；通常是会话太大、pi 响应太慢或连接断了。"),
+    h("div.histerr-acts", {},
+      h("button.btn.sm.primary", { onclick: () => { paintLoading("正在重新载入会话历史…"); loadHistory(S.conn); } }, "重新载入"),
+      S.current?.sessionFile
+        ? h("a.btn.sm", { href: `/api/sessions/download?path=${encodeURIComponent(S.current.sessionFile)}` }, "下载会话文件")
+        : null,
+    ),
+  );
+}
+
+/* 大会话：先画最近几条，更早的分块在后台补到顶部（用户向上翻时自动暂停，不抢位置）。
+   内存里补完了还不够，就按 entryId 游标向服务端要更早的一页。 */
 function paintOlderChip() {
   const t = $("#transcript");
   $("#olderChip")?.remove();
-  if (!S.older.length) return;
+  const n = S.older.length + (S.hist.source === "file" ? S.hist.older : 0);
+  if (!n) return;
   t.prepend(h("button", {
     id: "olderChip", title: "点击加载更早的消息（不等也行，贴着底部时它会在后台自动补完）",
     onclick: () => loadOlderNow(),
-  }, `↑ 加载更早的 ${S.older.length} 条消息`));
+  }, `↑ 加载更早的 ${n} 条消息`));
 }
 
 function pumpOlder() {
@@ -1277,13 +1583,34 @@ function pumpOlder() {
   });
 }
 
-function loadOlderNow() {
+async function loadOlderNow() {
+  if (!S.older.length) await fetchOlderPage();
+  if (!S.older.length) { paintOlderChip(); return; }
   const t = $("#transcript");
   const beforeH = t.scrollHeight, beforeTop = t.scrollTop;
   prependBatch(t);
   t.scrollTop = beforeTop + (t.scrollHeight - beforeH);   // 保持正在看的那几条
   pinnedTop = t.scrollTop;
   paintOlderChip();
+}
+
+/** 内存里的更早消息用完了：按当前最早那条的 entryId 向服务端要下一页 */
+async function fetchOlderPage() {
+  if (S.hist.source !== "file" || !S.hist.older || !S.hist.cursor || S.hist.fetching) return;
+  S.hist.fetching = true;
+  const btn = $("#olderChip");
+  if (btn) btn.textContent = "正在加载更早的消息…";
+  try {
+    const d = await api(`/api/sessions/messages?path=${encodeURIComponent(S.hist.file)}&limit=${HIST_PAGE}&before=${encodeURIComponent(S.hist.cursor)}`);
+    S.older = d.messages || [];
+    S.hist.older = d.olderCount || 0;
+    S.hist.cursor = d.oldestEntryId || S.hist.cursor;
+  } catch (e) {
+    toast(`加载更早的消息失败: ${e.message}`, "err");
+    if (e.status === 409) { S.hist.older = 0; S.hist.cursor = null; }   // 分支变了，旧游标失效
+  } finally {
+    S.hist.fetching = false;
+  }
 }
 
 function prependBatch(t) {
@@ -1298,6 +1625,7 @@ function prependBatch(t) {
 function appendMsg(m) {
   const t = $("#transcript");
   clearLoading();
+  if (m && !m.timestamp) m.timestamp = Date.now();   // 事件里没给时间就用本地时间
   for (const el of renderMessage(m)) t.append(el);
   scrollToEnd();
 }
@@ -1309,7 +1637,7 @@ function startLive(message = {}) {
   clearLoading();   // 已经有实时内容可看了，载入提示该消失
   const el = msgShell("assistant", `${message.provider || ""}/${message.model || ""}${message.thinkingLevel ? " · " + message.thinkingLevel : ""}`);
   const body = el.querySelector(".body");
-  live = { el, body, blocks: new Map() };
+  live = { el, body, blocks: new Map(), ts: msgTs(message) || Date.now() };
   liveDirty.clear();
   // 重新接入时 partial 里已经积累了内容，先画出来，再接后续增量
   for (const [i, c] of (message.content || []).entries()) {
@@ -1322,13 +1650,14 @@ function startLive(message = {}) {
       body.append(h("details", { open: "" }, h("summary.muted", {}, "思考过程（输出中）"), d));
       live.blocks.set(i, { kind: "thinking", el: d, text: c.thinking || "" });
     } else if (c.type === "toolCall") {
-      const card = toolCardEl(c.name || "tool", c.arguments, c.id);
+      const card = toolCardEl(c.name || "tool", c.arguments, c.id, live.ts);
       card.update(JSON.stringify(c.arguments || {}, null, 2), "run");
       body.append(card);
       live.blocks.set(i, { kind: "tool", el: card, card, id: c.id });
     }
   }
   el.querySelector(".who").append(h("span.badge.run", {}, "输出中…"));
+  addStamp(el, live.ts);
   $("#transcript").append(el);
   scrollToEnd();
 }
@@ -1338,15 +1667,15 @@ function liveUpdate(ev) {
   const i = ev.contentIndex ?? 0;
   let b = live.blocks.get(i);
   const ensure = (kind) => {
-    if (b) return b;
-    let el;
-    if (kind === "text") el = h("div", {});
-    else if (kind === "thinking") el = h("div.thinking", {});
-    else el = h("div", {});
-    live.body.append(el);
-    b = { kind, el, text: "" };
-    live.blocks.set(i, b);
-    return b;
+    if (b && b.kind === kind) return b;
+    let nel;
+    if (kind === "text") nel = h("div", {});
+    else if (kind === "thinking") nel = h("div.thinking", {});
+    else nel = h("div", {});
+    live.body.append(nel);
+    const nb = { kind, el: nel, text: "" };
+    if (!b) live.blocks.set(i, nb);   // 同一个 contentIndex 已是别的类型（工具卡）：不顶掉它，另起一块
+    return nb;
   };
   switch (ev.type) {
     case "text_start": ensure("text"); break;
@@ -1356,7 +1685,7 @@ function liveUpdate(ev) {
     case "thinking_delta": { const bb = ensure("thinking"); bb.text += ev.delta || ""; liveDirty.add(bb); paintLive(); break; }
     case "thinking_end": { const bb = ensure("thinking"); dropLive(bb); bb.el.textContent = ev.content ?? bb.text; break; }
     case "toolcall_start": {
-      const card = toolCardEl(ev.toolName || "tool", null, ev.id);
+      const card = toolCardEl(ev.toolName || "tool", null, ev.id, Date.now());
       live.body.append(card);
       live.blocks.set(i, { kind: "tool", el: card, card, id: ev.id });
       break;
@@ -1364,7 +1693,10 @@ function liveUpdate(ev) {
     case "toolcall_delta": break;
     case "toolcall_end": {
       const bb = live.blocks.get(i);
-      if (bb?.card) bb.card.update(JSON.stringify(ev.toolCall?.arguments ?? {}, null, 2), "run");
+      if (bb?.card) {
+        bb.card.update(JSON.stringify(ev.toolCall?.arguments ?? {}, null, 2), "run");
+        bb.card.setTs?.(Date.now());
+      }
       break;
     }
     default: break;
@@ -1400,19 +1732,25 @@ function onPiEvent(ev) {
     }
     case "tool_execution_start": {
       const card = $(`[data-toolcall="${ev.toolCallId}"]`);
-      if (!card) appendMsg({ role: "toolResult", toolCallId: ev.toolCallId, toolName: ev.toolName, content: [{ type: "text", text: "运行中…" }], isError: false });
+      if (!card) appendMsg({ role: "toolResult", toolCallId: ev.toolCallId, toolName: ev.toolName, content: [{ type: "text", text: "运行中…"}], isError: false, timestamp: Date.now() });
       break;
     }
     case "tool_execution_update": {
       const card = $(`[data-toolcall="${ev.toolCallId}"]`);
-      const p = ev.partialResult?.content?.map((c) => c.text || "").join("\n");
-      if (card?.update && p) card.update(p, "run");
+      const p = textOf(ev.partialResult?.content);
+      if (card?.update && p) { card.update(p, "run"); card.setTs?.(Date.now()); }
       break;
     }
     case "tool_execution_end": {
       const card = $(`[data-toolcall="${ev.toolCallId}"]`);
-      const text = (ev.result?.content || []).map((c) => c.text || `[${c.mimeType}]`).join("\n");
-      if (card?.update) card.update(text, ev.isError ? "err" : "ok");
+      const blocks = ev.result?.content || [];
+      const imgs = imageBlocks(blocks);
+      const text = textOf(blocks);
+      if (card?.update) {
+        card.update(text || (imgs.length ? "（图片结果）" : ""), ev.isError ? "err" : "ok");
+        card.setImages?.(imgs);
+        card.setTs?.(Date.now());
+      }
       break;
     }
     case "queue_update": paintQueue(ev); queueBadgeRefresh(); break;
@@ -1573,7 +1911,7 @@ async function sendPrompt(kind) {
     const bashId = "b" + Math.random().toString(36).slice(2, 10);
     const cmd = { type: "bash", command: text.slice(1), id: bashId };
     inp.value = "";
-    const card = toolCardEl(`bash: ${cmd.command}`, { command: cmd.command }, bashId);
+    const card = toolCardEl(`bash: ${cmd.command}`, { command: cmd.command }, bashId, Date.now());
     card.setAttribute("data-bash-id", bashId);
     card.open = true;
     card.update("", "run");
@@ -2051,7 +2389,7 @@ function wsEditor(info) {
     ));
   }
   if (info.readOnly) return h("div.ws-edit", {}, list, h("div.muted", { style: "font-size:12px" }, "只读模式下不能修改工作区"));
-  const inp = h("input.path-input", { list: "wsOptions", placeholder: "输入目录后添加（支持 ~）", spellcheck: "false", autocomplete: "off" });
+  const inp = h("input.path-input", { placeholder: "输入目录后添加（支持 ~）", spellcheck: "false", autocomplete: "off" });
   const add = async () => {
     const v = inp.value.trim();
     if (!v) return;
@@ -2064,6 +2402,7 @@ function wsEditor(info) {
     } catch (e) { toast(e.message, "err"); }
   };
   inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+  attachDirSuggest(inp, { apply: false });
   return h("div.ws-edit", {},
     list,
     h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, inp, h("button.btn.sm.primary", { onclick: add }, "添加工作区")),
@@ -2214,6 +2553,8 @@ async function boot() {
 
   $$(".rail-btn").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
   wireComposer();
+  // 先接上目录下拉：它的 keydown 要排在顶栏工作目录的 Enter 处理之前（否则 Enter 会先切工作区）
+  wirePathInputs();
   wireSessionActions();
   wireFilesPanel();
   $("#termNewBtn").onclick = openLocalTerm;
