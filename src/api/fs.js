@@ -114,6 +114,57 @@ export async function handleFs(req, res, url, ctx) {
       return send(res, 200, { path: dir, parent: path.dirname(dir), entries });
     }
 
+    if (seg === "dirs") {
+      // 给路径输入框的下拉用：只列目录，按输入前缀过滤
+      const raw = String(url.searchParams.get("path") || "").trim();
+      const limit = Math.min(Number(url.searchParams.get("limit") || 300), 2000);
+      const workspaces = cfg.workspaces.map((w) => ({ path: w, exists: fs.existsSync(w) }));
+      if (!raw) return send(res, 200, { path: "", parent: null, prefix: "", entries: [], workspaces });
+      const abs = safeJoin(roots(cfg), raw);
+      if (!abs) throw outsideWorkspaceError(raw, "列出目录");
+      let dir = abs;
+      let prefix = "";
+      let st = null;
+      try {
+        st = fs.statSync(abs);
+      } catch {}
+      if (!st || !st.isDirectory()) { dir = path.dirname(abs); prefix = path.basename(abs); }   // 输入到一半：把末段当前缀
+      let names = null;
+      try {
+        names = fs.readdirSync(dir, { withFileTypes: true });
+      } catch (err) {
+        if (err.code === "ENOENT" || err.code === "ENOTDIR") {
+          const e = new Error(`不存在: ${abs}`);
+          e.status = 404;
+          e.code = "missing_dir";
+          e.path = abs;
+          throw e;
+        }
+        throw err;
+      }
+      const pl = prefix.toLowerCase();
+      const entries = [];
+      for (const d of names) {
+        if (pl && !d.name.toLowerCase().startsWith(pl)) continue;
+        let isDir = d.isDirectory();
+        if (!isDir && d.isSymbolicLink()) {
+          try {
+            isDir = fs.statSync(path.join(dir, d.name)).isDirectory();
+          } catch {}
+        }
+        if (!isDir) continue;
+        entries.push({ name: d.name, path: path.join(dir, d.name) });
+      }
+      // 普通目录在前、隐藏目录在后，字典序；超过 limit 就截断并告知
+      entries.sort((a, b) => {
+        const ad = a.name.startsWith(".") ? 1 : 0;
+        const bd = b.name.startsWith(".") ? 1 : 0;
+        return ad - bd || a.name.localeCompare(b.name);
+      });
+      const truncated = entries.length > limit;
+      return send(res, 200, { path: dir, parent: path.dirname(dir), prefix, entries: entries.slice(0, limit), truncated, workspaces });
+    }
+
     if (seg === "stat") {
       const p = resolvePath(cfg, url.searchParams.get("path"));
       const st = fs.statSync(p);
