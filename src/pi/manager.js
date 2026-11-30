@@ -114,14 +114,15 @@ export class PiManager {
     };
 
     await rpc.start();
-    await this.refreshState(session);
+    // 大会话 pi 启动要几秒（读会话文件），首次 get_state 给足时间，之后按 10s
+    await this.refreshState(session, { timeoutMs: 60_000 });
     return this.publicMeta(session);
   }
 
-  async refreshState(session) {
+  async refreshState(session, { timeoutMs = 10_000 } = {}) {
     if (!session.rpc.running) return null;
     try {
-      const state = await session.rpc.command({ type: "get_state" }, { timeoutMs: 10_000 });
+      const state = await session.rpc.command({ type: "get_state" }, { timeoutMs });
       session.state = state;
       session.meta.sessionFile = state?.sessionFile || session.meta.sessionFile || null;
       session.meta.sessionId = state?.sessionId || session.meta.sessionId || null;

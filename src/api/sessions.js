@@ -1,13 +1,34 @@
 import fs from "node:fs";
 import path from "node:path";
 import { send, sendError, safeJoin, expandPath, outsideWorkspaceError, inRoots } from "../util.js";
-import { listSessions, sessionGroups, readSessionEntries, deleteSession, renameSession } from "../pi/sessionfiles.js";
+import { listSessions, sessionGroups, readSessionEntries, readSessionMessages, readImageBlock, deleteSession, renameSession } from "../pi/sessionfiles.js";
 
 async function readJson(req) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   if (!chunks.length) return {};
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+/** 会话文件路径：?id= 取运行中 pi 进程的当前会话文件（避免 fork/clone 后用错文件），否则用 ?path=。 */
+function sessionFileFromRequest(url, manager) {
+  const id = url.searchParams.get("id") || "";
+  if (id) {
+    const s = manager.get(id);
+    if (!s) {
+      const err = new Error("会话进程不存在（可能已回收）");
+      err.status = 404;
+      throw err;
+    }
+    const f = s.meta.sessionFile;
+    if (!f) {
+      const err = new Error("该会话没有会话文件（临时会话）");
+      err.status = 404;
+      throw err;
+    }
+    return f;
+  }
+  return url.searchParams.get("path") || "";
 }
 
 export async function handleSessionsApi(req, res, url, ctx) {
@@ -122,6 +143,29 @@ export async function handleSessionsApi(req, res, url, ctx) {
     if (seg === "entries" && req.method === "GET") {
       const data = readSessionEntries(cfg.sessionsDir, url.searchParams.get("path") || "");
       return send(res, 200, data);
+    }
+
+    // 会话历史（不走 pi 进程）：大会话用 get_messages 要几十秒，这里直接读文件，几百毫秒出结果
+    if (seg === "messages" && req.method === "GET") {
+      const file = sessionFileFromRequest(url, manager);
+      const data = readSessionMessages(cfg.sessionsDir, file, {
+        limit: Number(url.searchParams.get("limit") || 300),
+        before: url.searchParams.get("before") || null,
+      });
+      return send(res, 200, data);
+    }
+
+    // 历史消息里的图片块：不进 JSON，缩略图/预览时现取（长会话的 base64 否则会把响应撑爆）
+    if (seg === "image" && req.method === "GET") {
+      const file = sessionFileFromRequest(url, manager);
+      const img = await readImageBlock(cfg.sessionsDir, file, url.searchParams.get("entry") || "", url.searchParams.get("index") || 0);
+      res.writeHead(200, {
+        "Content-Type": img.mimeType,
+        "Content-Length": img.buf.length,
+        "Cache-Control": "private, max-age=3600",
+      });
+      res.end(img.buf);
+      return;
     }
 
     if (seg === "rename" && req.method === "POST") {

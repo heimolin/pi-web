@@ -215,7 +215,8 @@ HTTPS 额外好处：浏览器剪贴板 API 只在 HTTPS 或 localhost 下可用
 | 非本机访问一直 401 / 反复要登录 | `--auth always` 或来源 IP 不在 `trustedNetworks`：`curl -s <地址>/api/auth` 看 `clientIp`；反代后要加 `--trust-proxy` |
 | WebSocket 连不上（`/ws/*` 失败） | 反代没转发 `Upgrade`/`Connection`，或超时报文被切断（见第 6 节） |
 | 启动后过一会儿连不上 | 进程被会话清理带走：用 systemd 或 `setsid nohup ... &` |
-| 界面能开但刷新后消息不全 | 事件缓冲 `eventBuffer` 太小，长时间断线会丢早期事件；已提交消息由 `get_messages` 补齐，可增大 `eventBuffer` |
+| 界面能开但刷新后消息不全 | 历史由服务端直接读会话文件（`GET /api/sessions/messages`，按 entry 游标分页），不依赖事件缓冲；事件缓冲 `eventBuffer` 只影响断线期间的**增量事件**重放，太小只会丢掉正在流式输出的那几条的中间过程，可增大 `eventBuffer` |
+| 打开长会话要等很久 / 历史看着像丢了 | 已经不走 `get_messages`（几十秒、几十 MB），而是直接读 JSONL；若仍失败会显示「会话历史没加载出来」与重试按钮（不是“还没有消息”），同时看 `journalctl -u pi-web` |
 | 服务重启后全部要重新登录 | `data/secret.key` 被删/换了（预期行为） |
 
 ## 9. 目录结构
@@ -227,7 +228,7 @@ src/auth.js                    密码登录、Cookie、同源校验
 src/pi/rpc.js                  pi --mode rpc 子进程与 JSONL 协议
 src/pi/manager.js              多个 pi 进程生命周期、事件缓冲、扩展 UI 状态
 src/pi/partial.js              流式消息的服务端重建（断线续看）
-src/pi/sessionfiles.js         会话 JSONL 扫描/统计/重命名/删除
+src/pi/sessionfiles.js         会话 JSONL：扫描/统计/历史重建（活动分支+压缩）/图片块取用/重命名/删除
 src/api/                       文件、pi 配置、会话的 REST 接口
 src/ws/                        会话 / 本地终端的 WebSocket 桥
 public/                        前端（index.html / app.js / app.css / vendor/）
