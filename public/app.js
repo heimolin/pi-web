@@ -1965,11 +1965,14 @@ async function fetchOlderPage() {
 }
 
 function prependBatch(t) {
-  const batch = S.older.splice(-150).reverse();   // 从靠近已渲染部分的一端开始
+  // S.older 是时间顺序（旧→新）；splice(-150) 取的是靠近已渲染部分的那几条。
+  // 这里**不能** reverse：`t.prepend(frag)` 会保留 fragment 内部顺序，
+  // 倒过一次就把整批插反——每批最新的那条跳到最上面，看起来像“第一条消息不见了”。
+  const batch = S.older.splice(-150);
   const frag = document.createDocumentFragment();
   for (const m of batch) for (const el of renderMessage(m)) frag.append(el);
   $("#olderChip")?.remove();
-  t.prepend(frag);
+  t.prepend(frag);                                // 整段贴到顶上，内部旧→新不变
   paintOlderChip();
 }
 

@@ -93,6 +93,17 @@ try {
   ok(st.has1, "一直追溯到第一句");
   ok(!st.chip, "到底了，芯片消失");
 
+  // 插进去的那几批必须是时间顺序（prependBatch 里多一个 reverse 就会整批倒序）
+  const order = await pg.evaluate(() => [...document.querySelectorAll("#transcript .msg")]
+    .map((el) => { const m = el.textContent.match(/第 (\d+) 句/); return m ? +m[1] : null; })
+    .filter((n) => n !== null));
+  let bad = 0;
+  for (let i = 1; i < order.length; i++) if (order[i] < order[i - 1]) bad++;
+  ok(order.length === N, `900 条全在 DOM 里（实到 ${order.length}）`);
+  ok(bad === 0, `顺序是按时间递增的，没有乱序批次（乱序处 ${bad} 个）`);
+  ok(order[0] === 1, `最上面那条就是第一条用户消息（第 ${order[0]} 句）`);
+  ok(order[order.length - 1] === N, `最下面那条是最新的第 ${order[order.length - 1]} 句`);
+
   await b.close();
   console.log("\n全部通过");
 } catch (e) {
