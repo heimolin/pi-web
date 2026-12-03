@@ -1,6 +1,6 @@
 # 界面功能与交互
 
-左侧导航：**会话 / 文件 / 终端 / 设置**。手机端（宽度 ≤ 880px）自动切换：导航收成图标、侧栏变抽屉（左上角 ☰ 或点空白开合）、顶栏与按钮条可横向滑动、输入框字号 16px（避免 iOS 聚焦放大）、页面不出现横向滚动。
+左侧导航：**会话 / 文件 / 终端 / 设置**。手机端（宽度 ≤ 880px）自动切换：导航收成图标、侧栏变抽屉（左上角 ☰ 或点空白开合，「目录…」与「+ 加工作区」就在里面）、顶栏与按钮条可横向滑动、输入框字号 16px（避免 iOS 聚焦放大）、页面不出现横向滚动。窄屏下**顶栏保留上下文统计**（只留短项，点胶囊看全部）与会话名旁的 `⇄`（会话名本身隐了）。
 
 ## 工作目录 / 工作区
 
@@ -59,10 +59,11 @@ curl -s "localhost:8787/api/fs/dirs?path=~/&limit=50"  # 只列子目录（输�
 - 运行中：`引导(steer)`、`追加(follow_up)`、队列显示、`停止(abort)`、`清队列`。「停止」只在真的在跑时可点，否则禁用并给出原因；输入框下方显示「空闲 / 运行中 / 连接已断开 / 未打开会话」。
 - **待执行队列面板**（输入区上方）：每条引导/追加一张卡片，内容完整列出（长文本包行、条目内滚动），带「引导 N / 追加 N」徽标、收起/展开（记住选择）、清空队列（内容送回输入框）。队列存在 pi 进程里，服务端保存最后一次 `queue_update` 的完整队列（`publicMeta.queue`），刷新页面或换浏览器重新接入都会重新列出；左侧进程条目上显示 `队列 N` 徽标。
 - 会话操作：重命名、`Fork`（选历史消息）、`clone`、分支树（只读）、`compact`、自动压缩/自动重试开关、`停止自动重试`、复制回复、导出（HTML 预览 + 下载）、关闭进程。
-- 顶栏：模型下拉、思考等级、引导队列模式、上下文占用/tokens/费用、运行状态灯。
+- 顶栏：模型下拉、思考等级、引导队列模式、上下文占用/tokens/费用、运行状态灯。**窄屏与手机上不再整块隐藏统计**：≤880px 只显 `上下文 xx% · in/out/cache · $x` 中的短项，≤480px 只留 `上下文 xx% · $x.xx`；没悬停就**点统计胶囊**，完整数字（tokens、缓存、费用、消息/工具调用次数）以 toast 弹出（`paintStats()` 拆成 `.ctx-pct/.ctx-win/.ctx-io/.ctx-cost`，靠媒体查询决定显哪几项）。
 - 多标签页共享同一个 pi 进程；断线自动重连并重放缓冲事件（`since` 游标）。关掉页面再回来，正在流式输出的那条也能接着看：服务端重建当前消息（`src/pi/partial.js`，上限 200k 字符），随 `hello` 下发，后续增量继续累加。
 - 同一个会话文件被重复打开会复用已有进程（`/api/launch` 返回 `reused: true`），不会起两个进程写同一个 JSONL。
 - **挂着后台子代理的会话不会被空闲回收**：异步（`async: true`）子代理是脱离会话进程的 runner，跑完只把唤醒投给启动它的那个 pi 进程；主会话发出子代理后就“空闲”了（不流式、不跑工具），所以只看 `busy`/`partial` 会恰好回收掉那个等唤醒的进程（子代理的活不丢，丢的是通知）。现在 `#gc()` 回收前会读磁盘上的子代理状态（`src/pi/liveness.js`）：`$TMPDIR/pi-subagents-*/async-subagent-runs/`（或 `piEnv.PI_SUBAGENTS_TEMP_ROOT`）里的 `status.json` + `.active-runs/` marker；活跃看 `state` 为 `queued`/`running` 且 **runner `pid` 还在**（`lastUpdate` 在长时间安静的工具调用里是旧的，不用它判断）；`paused`（子代理在等 `contact_supervisor` 回答）与“跑完但结果未送达”（`async-subagent-results/result-pending/`）也算活跃；归属看 `sessionId`（主会话文件路径或会话 id）**或** `completionOwnerProcess.pid` == 本 pi 进程（fork/clone 后也对得上）。保护上限 `subagentHoldMaxMs`（默认 24h）防陈旧状态文件把进程锁死；`keepSubagentSessions: false` 可关掉。列表条目上会显示 `后台子代理 N` 徒章，日志里有「不回收」/「恢复空闲回收」两行；`GET /api/sessions/liveness` 可看现场（每个会话挡着的 run、孤儿 run、最近的回收/退出记录）。
+- 工具卡片里的命令看得全：摘要行的参数/命令改成**可折行两行**（以前是 `white-space: nowrap` 单行，且命令被放在 `.toolname` 里、后面的 `.args` 即使为空也 `flex:1` 占位，长命令会被挤成一竖条）；展开后卡片顶部多一个「**完整命令**」块（`cmdBlockEl()`），一字不差列出完整命令（含多行 / heredoc / 引号），带行数、字数与「复制」（非 HTTPS 下走 `copyText()` 的 `execCommand` 回退）。历史 `bash` 工具调用、正在流式执行的调用（`toolcall_start` 时还没有参数，`toolcall_end` 用 `card.setArgs()` 回填）、`!命令`、历史 `bashExecution` 四条路径统一走 `{ command }` 结构；输出仍在 `pre.out`，不会被命令顶掉。
 - 扩展交互：扩展发起的 `select / confirm / input / editor` 渲染成网页弹窗；`notify / setStatus / setWidget / setTitle / set_editor_text` 显示在状态条或输入框。
 
 ## 文件

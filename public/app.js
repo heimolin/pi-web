@@ -1530,21 +1530,31 @@ function fillThinkingSelect(level) {
 }
 
 function paintStats(st) {
-  if (!st) { $("#ctxInfo").textContent = ""; return; }
+  const el = $("#ctxInfo");
+  if (!st) { el.textContent = ""; return; }
   const cu = st.contextUsage || {};
   const t = st.tokens || {};
-  const parts = [];
-  // contextUsage.percent 已经是百分数（pi 返回 30 表示 30%）
-  if (cu.percent != null) parts.push(`上下文 ${(Number(cu.percent) || 0).toFixed(1)}%`);
-  if (cu.tokens != null) parts.push(`${fmtNum(cu.tokens)}/${fmtNum(cu.contextWindow)} tk`);
-  parts.push(`in ${fmtNum(t.input)} / out ${fmtNum(t.output)} / cache ${fmtNum(t.cacheRead)}`);
-  parts.push(`$${(st.cost || 0).toFixed(3)}`);
-  const el = $("#ctxInfo");
-  el.textContent = parts.join(" · ");
+  // 拆成几个字段，窄屏可以只留最重要的（以前手机端直接隐藏了整个统计）
+  el.innerHTML = "";
+  const part = (cls, text) => { if (text) el.append(h(`span.${cls}`, {}, text)); };
+  if (cu.percent != null) part("ctx-pct", `上下文 ${(Number(cu.percent) || 0).toFixed(1)}%`);
+  if (cu.tokens != null) part("ctx-win", `${fmtNum(cu.tokens)}/${fmtNum(cu.contextWindow)} tk`);
+  part("ctx-io", `in ${fmtNum(t.input)} / out ${fmtNum(t.output)} / cache ${fmtNum(t.cacheRead)}`);
+  part("ctx-cost", `$${(st.cost || 0).toFixed(3)}`);
   el.title = `上下文 ${cu.tokens ?? "?"}/${cu.contextWindow ?? "?"} (${cu.percent ?? "?"}%)
 全会话 tokens：in ${t.input} / out ${t.output} / cacheRead ${t.cacheRead} / 合计 ${t.total}
 费用：$${st.cost}
 消息 ${st.totalMessages} 条 · 工具调用 ${st.toolCalls} 次`;
+}
+
+// 手机上没有悬停：点统计胶囊把完整数字弹出来
+function wireCtxInfo() {
+  const el = $("#ctxInfo");
+  el.classList.add("clickable");
+  el.onclick = () => {
+    if (!el.title) return toast("还没有统计信息（打开会话并发一轮后才会有）", "warn");
+    toast(el.title.replace(/\n/g, " ｜ "));
+  };
 }
 
 /* ---------------- transcript rendering ---------------- */
@@ -1639,22 +1649,61 @@ function openImagePreview(src, title = "图片") {
   });
 }
 
+/* 长文本在摘要行里先截断；完整内容展开后看 */
+const capText = (s, n = 400) => {
+  const t = String(s ?? "");
+  return t.length > n ? `${t.slice(0, n)}…（展开看全，共 ${t.length} 字）` : t;
+};
+
+/* 展开后的完整命令块（长命令 / 多行 heredoc 能看完，带复制） */
+function cmdBlockEl(cmdText) {
+  return h("div.tool-cmd", {},
+    h("div.tool-cmd-head", {},
+      h("span", {}, "完整命令"),
+      cmdText.includes("\n") ? h("span", {}, `${cmdText.split("\n").length} 行`) : null,
+      cmdText.length > 200 ? h("span", {}, `${cmdText.length} 字`) : null,
+      h("button.btn.sm", {
+        onclick: async (e) => {
+          e.stopPropagation();
+          const ok = await copyText(cmdText);
+          toast(ok ? "已复制命令" : "复制失败，请手动选择", ok ? "" : "err");
+        },
+      }, "复制"),
+    ),
+    h("pre", {}, cmdText));
+}
+
+/* 摘要行里的一行话参数 + 展开后要显示的完整命令 */
+function argsSummary(a) {
+  if (!a) return "";
+  const main = a.path || a.command || a.pattern || a.file_path || a.query || "";
+  const mainKey = main ? Object.keys(a).find((x) => a[x] === main) : null;
+  const extra = Object.keys(a).filter((k) => k !== mainKey);
+  return [main, extra.map((k) => `${k}=${JSON.stringify(a[k])}`).join(" ")].filter(Boolean).join(" ");
+}
+const fullCommandOf = (a) => (a && typeof a.command === "string" ? a.command : "");
+
 function toolCardEl(name, args, toolCallId, ts) {
-  const argText = (() => {
-    if (!args) return "";
-    const a = { ...args };
-    const main = a.path || a.command || a.pattern || a.file_path || a.query || "";
-    const extra = Object.keys(a).filter((k) => k !== (main ? Object.keys(a).find((x) => a[x] === main) : null));
-    return [main, extra.map((k) => `${k}=${JSON.stringify(a[k])}`).join(" ")].filter(Boolean).join(" ");
-  })();
-  const pre = h("pre", {}, "…");
-  const imgs = h("div.tool-imgs.hidden");
+  const shownArgs = capText(argsSummary(args), 240);
+  const cmdText = fullCommandOf(args);
   const when = h("span.when", { title: ts ? new Date(ts).toLocaleString() : "" }, fmtStamp(ts));
+  const pre = h("pre.out", {}, "…");
+  const imgs = h("div.tool-imgs.hidden");
   const card = h("details.toolcard", { "data-toolcall": toolCallId || "" },
-    h("summary", {}, h("span.toolname", {}, name || "tool"), h("span.args", {}, argText), h("span.badge", {}, "运行中"), when),
+    h("summary", {}, h("span.toolname", {}, name || "tool"), shownArgs ? h("span.args", {}, shownArgs) : null, h("span.badge", {}, "运行中"), when),
+    cmdText ? cmdBlockEl(cmdText) : null,
     pre,
     imgs,
   );
+  // 流式工具调用在 start 时还没有参数，end 时回填：命令得马上能看到
+  card.setArgs = (a) => {
+    const text = capText(argsSummary(a), 240);
+    const span = card.querySelector(".args");
+    if (text && !span) card.querySelector("summary").insertBefore(h("span.args", {}, text), card.querySelector(".badge"));
+    else if (text) span.textContent = text;
+    const cmd = fullCommandOf(a);
+    if (cmd && !card.querySelector(".tool-cmd")) card.insertBefore(cmdBlockEl(cmd), pre);
+  };
   card.update = (text, kind) => {
     pre.textContent = text;
     const badge = card.querySelector(".badge");
@@ -1733,7 +1782,7 @@ function renderMessage(m) {
     }
     case "bashExecution": {
       const ts = msgTs(m);
-      const card = toolCardEl(`bash $ ${m.command}`, null, "bash-" + (m.timestamp || Date.now()), ts);
+      const card = toolCardEl("bash", { command: m.command }, "bash-" + (m.timestamp || Date.now()), ts);
       card.update(m.output || "(无输出)", m.exitCode ? "err" : "ok");
       card.open = true;
       wrap.append(card);
@@ -1948,7 +1997,9 @@ function liveUpdate(ev) {
     case "toolcall_end": {
       const bb = live.blocks.get(i);
       if (bb?.card) {
-        bb.card.update(JSON.stringify(ev.toolCall?.arguments ?? {}, null, 2), "run");
+        bb.card.setArgs?.(ev.toolCall?.arguments);
+        // 参数已进摘要行/命令块，输出区就只说状态，不再把参数 JSON 贴一遍
+        bb.card.update("运行中…", "run");
         bb.card.setTs?.(Date.now());
       }
       break;
@@ -2165,11 +2216,11 @@ async function sendPrompt(kind) {
     const bashId = "b" + Math.random().toString(36).slice(2, 10);
     const cmd = { type: "bash", command: text.slice(1), id: bashId };
     inp.value = "";
-    const card = toolCardEl(`bash: ${cmd.command}`, { command: cmd.command }, bashId, Date.now());
+    const card = toolCardEl("bash", { command: cmd.command }, bashId, Date.now());
     card.setAttribute("data-bash-id", bashId);
     card.open = true;
     card.update("", "run");
-    const pre = card.querySelector("pre");
+    const pre = card.querySelector("pre.out");
     card.appendOutput = (d) => { pre.textContent += d; scrollToEnd(); };
     $("#transcript").append(card);
     try {
@@ -2845,6 +2896,7 @@ async function boot() {
   new ResizeObserver(setTopbarH).observe(tb);
   $("#sessionRefreshBtn").onclick = loadSessions;
   $("#dirBtn").onclick = () => dirFlow();
+  wireCtxInfo();
   $("#selModeBtn").onclick = toggleSelMode;
 
   // 顶栏工作目录：回车应用，Esc 回到当前值

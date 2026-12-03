@@ -17,7 +17,7 @@
     "service:install": "bash scripts/install-service.sh",
     "service:status": "systemctl status pi-web",
     "service:logs": "journalctl -u pi-web -f",
-    "test:ui": "node test/ui-switch-test.mjs && node test/ui-dirs-test.mjs",
+    "test:ui": "node test/ui-switch-test.mjs && node test/ui-dirs-test.mjs && node test/ui-bash-card-test.mjs",
     "test:all": "npm test && npm run test:ui"
   },
   "engines": {

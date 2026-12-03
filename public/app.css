@@ -253,6 +253,8 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
   background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 5px 10px;
 }
 .ctx:empty { display: none; }
+.ctx.clickable { cursor: pointer; }
+.ctx span + span::before { content: "·"; margin: 0 6px; color: var(--muted); opacity: .7; }
 
 /* 侧栏导航 */
 .rail-btn {
@@ -384,13 +386,32 @@ details[open] > .thinking { border-left-width: 3px; }
 .msg details[open] summary.muted { margin-bottom: 2px; }
 
 .toolcard { border: 1px solid var(--border); border-radius: var(--r-sm); margin: 7px 0; background: var(--panel-2); overflow: hidden; box-shadow: var(--shadow-1); }
-.toolcard > summary { cursor: pointer; padding: 6px 9px; font: 11.5px/1.4 var(--mono); display: flex; gap: 8px; align-items: center; list-style: none; }
+.toolcard > summary { cursor: pointer; padding: 6px 9px; font: 11.5px/1.4 var(--mono); display: flex; gap: 8px; align-items: flex-start; list-style: none; }
 .toolcard > summary::-webkit-details-marker { display: none; }
 .toolcard > summary::before { content: "▸"; color: var(--muted); transition: transform var(--dur); flex: none; }
 .toolcard[open] > summary::before { transform: rotate(90deg); }
 .toolcard > summary:hover { background: var(--panel-3); }
-.toolcard .toolname { font-weight: 700; color: var(--text); }
-.toolcard .args { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.toolcard .toolname { font-weight: 700; color: var(--text); flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+/* 命令/参数：收起时允许胝两行（以前单行加 flex 抢占，长命令被挤成一竖条） */
+.toolcard .args {
+  color: var(--muted); flex: 1; min-width: 0;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.toolcard > summary .badge { margin-top: 1px; }
+/* 展开后的完整命令（长命令 / 多行 heredoc 能看完，带复制） */
+.tool-cmd { background: var(--panel-2); border-top: 1px solid var(--border); }
+.tool-cmd-head {
+  display: flex; gap: 8px; align-items: center; padding: 6px 9px 0;
+  font: 11px var(--mono); color: var(--muted); flex-wrap: wrap;
+}
+.tool-cmd-head .btn.sm { padding: 0 7px; min-height: 22px; }
+.tool-cmd pre {
+  margin: 0; padding: 7px 9px; max-height: 320px; overflow: auto;
+  font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+  border-bottom: 1px solid var(--border);
+}
 .toolcard pre { margin: 0; padding: 9px; max-height: 420px; overflow: auto; font: 12px/1.5 var(--mono); white-space: pre-wrap; background: var(--panel); border-top: 1px solid var(--border); }
 .toolcard > summary .when { flex: none; font-variant-numeric: tabular-nums; opacity: .85; }
 /* 工具结果里的图片：缩略图，点开大图 */
@@ -598,7 +619,12 @@ table.t tbody tr:hover td { background: var(--panel-2); }
   .topbar-session { font-size: 12px; flex: none; white-space: nowrap; max-width: 42vw; padding: 3px 8px; }
   .topbar-id { flex: none; min-width: 0; }   /* 这一组不压缩：顶栏内容多时整条横向滚动，不会把输入框压到 0 宽度被背面的下拉盖住 */
   .topbar-cwd { width: 150px; max-width: 34vw; min-width: 112px; min-height: 26px; height: 26px; font-size: 11.5px; }
-  .ctx { display: none; }
+  .ctx {
+    /* 窄屏不隐藏统计，只留短的；点胶囊可弹出完整数字 */
+    display: inline-flex; align-items: center; flex: none; max-width: 46vw;
+    font-size: 11px; padding: 4px 8px;
+  }
+  .ctx .ctx-io { display: none; }
   .sel { max-width: 118px; font-size: 12px; padding: 3px 22px 3px 7px; flex: none; min-height: 28px; }
   .icon-btn { flex: none; width: 28px; min-height: 28px; }
   .toast-host { width: min(94vw, 420px); top: calc(var(--topbar-h) + 6px); }
@@ -690,6 +716,8 @@ table.t tbody tr:hover td { background: var(--panel-2); }
 .sw-note { color: var(--muted); font-size: 12px; }
 @media (max-width: 480px) {
   #switchSessionBtn { display: inline-flex; }   /* 会话名在窄屏隐藏了，换会话的入口要留下 */
+  .ctx { max-width: 40vw; }                      /* 手机上留“上下文 xx% · $x.xx” */
+  .ctx .ctx-win { display: none; }
 }
 
 /* ---------- 目录：筛会话列表 / 在其他目录新建会话 ---------- */
