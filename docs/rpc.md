@@ -27,7 +27,7 @@ pi-web 不实现 agent 逻辑，只把 pi 的 RPC 模式（`pi --mode rpc`，JSO
 
 | 端点 | 作用 |
 |---|---|
-| `GET /api/sessions/messages?path=\|id=&limit=&before=` | 从会话 JSONL 重建可显示消息（活动分支 + 压缩边界 + `context_edit`），返 `{ messages, olderCount, newerCount, oldestEntryId, newestEntryId, leafId, totalMessages }`；图片块换成 `ref` |
+| `GET /api/sessions/messages?path=\|id=&limit=&before=` | 从会话 JSONL 重建可显示消息（**当前分支的全部条目** + `context_edit`，注意：历史**不**在压缩处剪断，压缩点之前的照样能翻到；压缩条目自身以 `compactionSummary` 返回），返 `{ messages, olderCount, newerCount, oldestEntryId, newestEntryId, leafId, totalMessages }`；图片块换成 `ref`。往上翻页传 `before=<上一页的 oldestEntryId>`；游标不在当前分支上（会话被 fork/分支变了）返 409 |
 | `GET /api/sessions/image?path=\|id=&entry=&index=` | 按 entry + 内容块序号取一个 image 块的字节（历史里的图片不进 JSON，缩略图按需拉） |
 | `GET /api/fs/dirs?path=&limit=` | 只列目录（末段当前缀），给路径输入框的下拉用；返 `{ path, parent, prefix, entries, truncated, workspaces }` |
 | `GET /api/sessions/cwds?limit=` | 哪些目录里有会话：`[{ cwd, count, latest }]`（按最近排序），给侧栏「目录…」用 |

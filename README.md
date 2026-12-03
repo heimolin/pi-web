@@ -217,6 +217,7 @@ HTTPS 额外好处：浏览器剪贴板 API 只在 HTTPS 或 localhost 下可用
 | 非本机访问一直 401 / 反复要登录 | `--auth always` 或来源 IP 不在 `trustedNetworks`：`curl -s <地址>/api/auth` 看 `clientIp`；反代后要加 `--trust-proxy` |
 | WebSocket 连不上（`/ws/*` 失败） | 反代没转发 `Upgrade`/`Connection`，或超时报文被切断（见第 6 节） |
 | 启动后过一会儿连不上 | 进程被会话清理带走：用 systemd 或 `setsid nohup ... &` |
+| 向上翻长会话，翻到一半就“到底”了、看不到第一句 | 历史用当前分支的全部条目，**不在压缩处剪断**（`readSessionMessages`）；滚到顶会自动加载下一页。若还是翻不到，`curl '…/api/sessions/messages?path=…&limit=100&before=<oldestEntryId>'` 看 `olderCount` 是不是提前变 0，以及 `totalMessages` 与文件里 `grep -c '"type":"message"'` 是否呰得上 |
 | 界面能开但刷新后消息不全 | 历史由服务端直接读会话文件（`GET /api/sessions/messages`，按 entry 游标分页），不依赖事件缓冲；事件缓冲 `eventBuffer` 只影响断线期间的**增量事件**重放，太小只会丢掉正在流式输出的那几条的中间过程，可增大 `eventBuffer` |
 | 打开长会话要等很久 / 历史看着像丢了 | 已经不走 `get_messages`（几十秒、几十 MB），而是直接读 JSONL；若仍失败会显示「会话历史没加载出来」与重试按钮（不是“还没有消息”），同时看 `journalctl -u pi-web` |
 | 服务重启后全部要重新登录 | `data/secret.key` 被删/换了（预期行为） |

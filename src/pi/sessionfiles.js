@@ -235,8 +235,8 @@ export function readSessionEntries(sessionsDir, file) {
 
 /* ---------- 由会话文件重建可显示消息（不经过 pi 进程） ----------
    pi 的 get_messages 对大会话要几十秒、响应几十 MB，浏览器等不到就直接显示“还没有消息”。
-   这里按 pi 的 context 构建规则（活动分支 + 压缩边界 + context_edit）在本地重建，
-   并把图片块换成引用（/api/sessions/image），响应只有文本，几百毫秒就能画出来。 */
+   这里按“当前分支的全部条目 + context_edit”在本地重建，并把图片块换成引用（/api/sessions/image），
+   响应只有文本，几百毫秒就能画出来。 */
 
 /** 从叶子（文件里最后一个带 id 的条目）回溯到根，得到当前分支。 */
 function branchFromLeaf(entries) {
@@ -257,23 +257,9 @@ function branchFromLeaf(entries) {
   return { path: out.reverse(), leafId: leaf ? leaf.id : null };
 }
 
-/** 分支上若有压缩条目，用它替换被摘要掉的早期条目（照搬 pi 的 buildContextEntries）。 */
-function applyCompaction(path) {
-  let compaction = null;
-  for (const e of path) if (e.type === "compaction") compaction = e;
-  if (!compaction) return path;
-  const idx = path.indexOf(compaction);
-  if (idx < 0) return path;
-  const out = [compaction];
-  let keep = false;
-  for (let i = 0; i < idx; i++) {
-    const e = path[i];
-    if (e.id === compaction.firstKeptEntryId) keep = true;
-    if (keep && !(e.type === "message" && e.message?.role === "system")) out.push(e);
-  }
-  out.push(...path.slice(idx + 1));
-  return out;
-}
+/* 历史 ≠ 模型上下文：这里故意不做“压缩处剪断”（pi 的 buildContextEntries 那种）。
+   那一剪会把压缩点之前的几千条全剪掉，界面就变成“往上翻到一半就到底、看不到第一句”；
+   压缩条目自身依旧保留，界面画成“已压缩”分隔条。 */
 
 function entryTs(entry) {
   const t = Date.parse(entry?.timestamp || "");
@@ -346,7 +332,8 @@ export function readSessionMessages(sessionsDir, file, { limit = 300, before = n
   const resolved = resolveSessionFile(sessionsDir, file);
   const entries = loadEntries(resolved);
   const { path: branch, leafId } = branchFromLeaf(entries);
-  const ctx = applyCompaction(branch);
+  // 历史翻页用完整分支，不在压缩处剪断：压缩点之前那些也要能一路翻到第一句
+  const ctx = branch;
   const edits = new Map();
   for (const e of ctx) if (e.type === "context_edit" && e.targetId) edits.set(e.targetId, e);
 

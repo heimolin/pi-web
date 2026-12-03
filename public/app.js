@@ -2337,9 +2337,16 @@ function wireComposer() {
 
   // 自动跟随最新消息：向上滚就放开跟随，滚回底部又开启
   const t = $("#transcript");
+  let olderAutoAt = 0;
   t.addEventListener("scroll", () => {
     setFollow(atBottom());
     pinnedTop = t.scrollTop;      // 以用户现在的位置为下一次贴底的基准
+    // 往上翻快见底（顶）了：自动接着加载更早的一页——不点芯片也不会“翻到一半就到底”
+    if (S.follow || t.scrollTop > 260) return;
+    const now = Date.now();
+    if (now - olderAutoAt < 500) return;
+    olderAutoAt = now;
+    loadOlderNow();
   }, { passive: true });
   // 滚轮向上时立即退出跟随（不等 scroll 事件），避免被流式增量抢回去
   t.addEventListener("wheel", (e) => { if (e.deltaY < 0) setFollow(false); }, { passive: true });
