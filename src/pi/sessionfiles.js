@@ -177,6 +177,19 @@ export function listSessions(sessionsDir, { q = "", cwd = "", ws = "", limit = 2
   return out.slice(0, limit);
 }
 
+/** 哪些目录里有会话、各多少条、最近一次什么时候：给“按目录筛选 / 在其他目录新建会话”用。 */
+export function sessionCwds(sessionsDir, { limit = 1000 } = {}) {
+  const map = new Map();
+  for (const s of listSessions(sessionsDir, { limit })) {
+    if (!s.cwd) continue;
+    const e = map.get(s.cwd) || { cwd: s.cwd, count: 0, latest: 0 };
+    e.count += 1;
+    e.latest = Math.max(e.latest, s.modified || 0);
+    map.set(s.cwd, e);
+  }
+  return [...map.values()].sort((a, b) => b.latest - a.latest);
+}
+
 /** 校验会话路径必须落在会话目录里（防止越权读任意 .jsonl）。 */
 export function resolveSessionFile(sessionsDir, file) {
   const resolved = path.resolve(String(file || ""));

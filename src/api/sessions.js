@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { send, sendError, safeJoin, expandPath, outsideWorkspaceError, inRoots } from "../util.js";
-import { listSessions, sessionGroups, readSessionEntries, readSessionMessages, readImageBlock, deleteSession, renameSession } from "../pi/sessionfiles.js";
+import { listSessions, sessionGroups, sessionCwds, readSessionEntries, readSessionMessages, readImageBlock, deleteSession, renameSession } from "../pi/sessionfiles.js";
 
 async function readJson(req) {
   const chunks = [];
@@ -55,12 +55,30 @@ export async function handleSessionsApi(req, res, url, ctx) {
         // 已经有 pi 进程在跑这个会话（例如另一个标签页）：直接复用，避免同一个会话文件起两个进程
         const existing = manager.list().find((s) => s.sessionFile && path.resolve(s.sessionFile) === p);
         if (existing) return send(res, 200, { session: existing, reused: true });
+        // 显式给了 cwd（界面上的“换会话”会带上当前目录）就用它，不再跳回会话记录的目录
+        const requested = String(body.cwd || "").trim();
         const fromSession = expandPath(header?.cwd || "");
-        if (fromSession && fs.existsSync(fromSession) && fs.statSync(fromSession).isDirectory()) {
+        if (requested) {
+          const t = safeJoin(cfg.workspaces, requested);
+          if (!t) {
+            const err = new Error(`目录不在工作区内: ${requested}`);
+            err.status = 400;
+            err.code = "outside_workspace";
+            err.path = expandPath(requested) || requested;
+            throw err;
+          }
+          if (!fs.existsSync(t) || !fs.statSync(t).isDirectory()) {
+            const err = new Error(`目录不存在: ${t}`);
+            err.status = 400;
+            err.code = "missing_dir";
+            err.path = t;
+            throw err;
+          }
+          cwd = t;
+        } else if (fromSession && fs.existsSync(fromSession) && fs.statSync(fromSession).isDirectory()) {
           cwd = fromSession;
         } else {
-          const requested = String(body.cwd || "").trim();
-          const t = requested ? safeJoin(cfg.workspaces, requested) : null;
+          const t = safeJoin(cfg.workspaces, fromSession || "");
           if (!t) {
             const err = new Error(
               `会话记录的工作目录不存在: ${header?.cwd || "(无)"}；请提供一个存在的目录（可在界面添加为工作区）`,
@@ -140,6 +158,11 @@ export async function handleSessionsApi(req, res, url, ctx) {
       });
     }
 
+    // 哪些目录里有会话（给“目录…”入口用：筛列表 / 在其他目录新建会话）
+    if (seg === "cwds" && req.method === "GET") {
+      return send(res, 200, { cwds: sessionCwds(cfg.sessionsDir, { limit: Math.min(Number(url.searchParams.get("limit") || 1000), 3000) }) });
+    }
+
     if (seg === "entries" && req.method === "GET") {
       const data = readSessionEntries(cfg.sessionsDir, url.searchParams.get("path") || "");
       return send(res, 200, data);
@@ -166,6 +189,11 @@ export async function handleSessionsApi(req, res, url, ctx) {
       });
       res.end(img.buf);
       return;
+    }
+
+    // 空闲回收的现场：这个会话为什么没被回收 / 活跃 run 有没有找不到唤醒对象
+    if (seg === "liveness" && req.method === "GET") {
+      return send(res, 200, manager.livenessReport());
     }
 
     if (seg === "rename" && req.method === "POST") {

@@ -24,7 +24,8 @@
     <button class="icon-btn menu-btn" id="menuBtn" title="菜单 / 侧栏">☰</button>
     <div class="brand">pi<span>-web</span></div>
     <div class="topbar-id">
-      <span class="topbar-session" id="topSession" title="当前会话">未打开会话</span>
+      <span class="topbar-session" id="topSession" title="当前会话（点这里换会话）">未打开会话</span>
+      <button class="icon-btn" id="switchSessionBtn" title="换会话：工作目录不变，只换会话（同目录的会话排在前面）" hidden>⇄</button>
       <input id="topCwd" class="topbar-cwd" list="wsOptions" spellcheck="false" autocomplete="off" placeholder="工作目录" title="工作区目录（可输入，回车切换）：切换后文件面板 / 终端 / 新建会话都用它；当前会话会脱离（它的 pi 进程仍在运行，从列表可再打开）" />
     </div>
     <div class="grow"></div>
@@ -52,6 +53,7 @@
       <div class="side-head">
         <button class="btn primary sm" id="newSessionBtn">新建会话</button>
         <input id="sessionSearch" class="grow" placeholder="搜索会话" />
+        <button class="btn sm" id="dirBtn" title="选目录：只看这个目录的会话 / 在这个目录新建会话（不会脱离当前会话）">目录…</button>
         <button class="btn sm" id="sessionRefreshBtn" title="刷新列表">↻</button>
         <button class="btn sm" id="selModeBtn" title="多选会话，可批量删除 / 关闭进程">多选</button>
       </div>

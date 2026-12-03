@@ -452,6 +452,12 @@ async function loadSessions() {
             (r.queue && (r.queue.steering.length + r.queue.followUp.length))
               ? h("span.q-badge", { title: `引导 ${r.queue.steering.length} 条、追加 ${r.queue.followUp.length} 条` }, `队列 ${r.queue.steering.length + r.queue.followUp.length}`)
               : null,
+            r.liveWork
+              ? h("span.sub-badge", {
+                  title: `后台子代理还没结束，这个进程不会被空闲回收：${(r.liveWork.states || []).join(", ")}` +
+                    (r.liveWork.pending ? `；另有 ${r.liveWork.pending} 条结果待送达` : ""),
+                }, `后台子代理 ${r.liveWork.runs}${r.liveWork.pending ? ` · 待送达 ${r.liveWork.pending}` : ""}`)
+              : null,
             h("span", {}, fmtAgo(r.startedAt)),
             h("span", {}, `${r.clientCount} 连接`),
             h("span", {}, r.model || ""),
@@ -634,6 +640,18 @@ function renderWsChips() {
   if (S.hiddenWs.length) {
     box.append(h("span.chip.dim", { title: "恢复被隐藏的筛选项", onclick: () => { S.hiddenWs = []; try { localStorage.removeItem("piweb.hiddenWs"); } catch {} renderWsChips(); loadSessions(); } }, `已隐藏 ${S.hiddenWs.length} · 恢复`));
   }
+  box.append(h("span.chip.add", { title: "把任意目录加进工作区（写进 workspaces.json，重启后仍有效）", onclick: addWorkspacePrompt }, "+ 加工作区"));
+}
+
+// 筛选条上的「+ 加工作区」：输个目录就加，不用去改配置、也不用先碰壁
+async function addWorkspacePrompt() {
+  const p = await ask("添加工作区目录（支持 ~）", { placeholder: "/path/to/目录", value: S.current?.cwd || S.cwdPref || "" });
+  if (p === null || !String(p).trim()) return;
+  if (await addWorkspaceFlow(String(p).trim(), "要加入工作区的目录")) {
+    await refreshWorkspaces();
+    renderWsChips();
+    loadSessions().catch(() => {});
+  }
 }
 
 // 芯片行 = 全部 + 当前会话所在目录 + 当前工作目录 + 每个工作区 + 其它会话所在的目录
@@ -746,6 +764,236 @@ async function openDiskSession(s) {
   } catch (e) {
     clearLoading();
     clearTranscript();
+    toast(`打开会话失败: ${e.message}`, "err");
+  }
+}
+
+/* ---------------- 目录：筛列表 / 在其他目录新建会话 / 顺手加工作区 ----------------
+   左栏列表默认只看当前目录的会话；想碰别的目录的会话，以前只能改顶栏工作目录
+   （那会把当前会话脱离）。这里给一个不动当前会话的入口。 */
+async function dirFlow() {
+  let cwds = [];
+  try {
+    cwds = (await api("/api/sessions/cwds?limit=2000")).cwds || [];
+  } catch (e) {
+    toast(`目录列表没加载出来：${e.message}`, "err");
+  }
+  const here = S.wsFilter || S.current?.cwd || S.cwdPref || "";
+  const input = h("input", {
+    placeholder: here ? `当前 ${here}；输个目录名筛一下，或直接输路径（支持 ~）` : "输入目录（支持 ~）",
+    spellcheck: "false", autocomplete: "off", class: "df-input",
+  });
+  const listEl = h("div.df-list");
+  const hint = h("div.df-hint", {});
+  const filterBtn = h("button.btn.sm.primary", {}, "只看这个目录的会话");
+  const newBtn = h("button.btn.sm", {}, "在这个目录新建会话");
+  const clearBtn = h("button.btn.sm", { onclick: () => { S.wsFilter = ""; loadSessions(); closeModal(null); } }, "清除筛选（看全部）");
+  const body = h("div.df", {},
+    input,
+    h("div.df-row", {}, filterBtn, newBtn, S.wsFilter ? clearBtn : null),
+    hint,
+    listEl,
+  );
+
+  const norm = (p) => String(p || "").trim().replace(/\/+$/, "") || "/";
+  const target = () => String(input.value || "").trim() || here;
+  function paintHint() {
+    const dir = norm(target());
+    hint.innerHTML = "";
+    if (!dir || dir === "/") { hint.textContent = "空 = 不限定目录"; return; }
+    const inside = (S.roots?.workspaces || []).some((w) => inWs(dir, w.path));
+    const hit = cwds.find((c) => norm(c.cwd) === dir);
+    hint.append(
+      h("span", {}, hit ? `${dir} 里有 ${hit.count} 个会话` : `${dir} 里没记录过会话`),
+      inside ? h("span.df-ok", {}, "已在工作区内") : h("span.df-warn", {}, "不在工作区内：新建会话或打开文件时会询问加入"),
+    );
+  }
+
+  function paintList() {
+    const q = norm(input.value).toLowerCase();
+    listEl.innerHTML = "";
+    const rows = q && q !== "/" ? cwds.filter((c) => c.cwd.toLowerCase().includes(q)) : cwds;
+    if (!rows.length) {
+      listEl.append(h("div.empty", {}, cwds.length ? "没匹配到目录" : "会话里还没出现过其他目录；上面的输入框可以直接输路径"));
+      return;
+    }
+    for (const c of rows.slice(0, 60)) {
+      const on = norm(S.wsFilter) === norm(c.cwd);
+      listEl.append(h("div.df-item" + (on ? ".on" : ""), { onclick: async () => { input.value = c.cwd; if (await applyFilter()) closeModal(null); } },
+        h("span.df-name", {}, c.cwd.split("/").filter(Boolean).pop() || c.cwd),
+        h("span.df-cnt", {}, `${c.count} 个会话`),
+        c.latest ? h("span.df-when", {}, fmtTime(c.latest)) : null,
+        on ? h("span.df-tag", {}, "正在看") : null,
+        h("span.df-full", {}, c.cwd),
+      ));
+    }
+  }
+
+  async function applyFilter() {
+    const raw = target();
+    if (!raw) { S.wsFilter = ""; renderWsChips(); await loadSessions(); closeModal(null); return true; }
+    const dir = await canEnterDir(raw);      // 不在工作区 / 不存在：问用户加工作区或建目录
+    if (!dir) return false;
+    S.wsFilter = dir;
+    S.hiddenWs = (S.hiddenWs || []).filter((p) => p !== dir);
+    try { localStorage.setItem("piweb.hiddenWs", JSON.stringify(S.hiddenWs)); } catch {}
+    renderWsChips();
+    await loadSessions();
+    toast(`列表只看 ${dir} 里的会话（点筛选条上的「全部」看其它）`);
+    return true;
+  }
+
+  filterBtn.onclick = async () => { if (await applyFilter()) closeModal(null); };
+  newBtn.onclick = async () => {
+    const dir = await canEnterDir(target());
+    if (!dir) return;
+    S.cwdPref = dir;
+    closeModal(null);
+    newSessionDialog();
+  };
+  input.addEventListener("input", () => { paintHint(); paintList(); });
+  input.addEventListener("change", () => { paintHint(); paintList(); });
+  paintHint();
+  paintList();
+  const shown = openModal({ title: "选目录 · 筛会话列表 / 新建会话", body, width: "620px", actions: [{ label: "关闭", onClick: () => closeModal(null) }] });
+  attachDirSuggest(input);   // 进了 DOM 再接下拉（否则找不到父节点）
+  await shown;
+}
+
+/* ---------------- 换会话：工作目录不变，只换会话 ----------------
+   从列表打开会话会跳到它记录的工作目录；想“就在当前目录接着干、换个会话”只能
+   先手动关进程。这里做反向操作：默认只列同目录的会话（跨目录的也能选，
+   打开时强制用当前目录），并在执行前说清楚要关哪个进程。 */
+async function switchSessionFlow() {
+  const here = S.current?.cwd || "";
+  if (!here) return toast("先打开一个会话，再换会话", "err");
+  const oldId = S.current.id;
+  const oldName = S.current.sessionName || S.current.label || ("会话 " + String(S.current.sessionId || S.current.id || "").slice(0, 8));
+  const oldRunning = (S.running || []).find((r) => r.id === oldId) || null;
+  const oldBusy = !!(oldRunning && (oldRunning.busy || oldRunning.streaming));
+  await loadSessions().catch(() => {});
+
+  let onlyHere = true;
+  let closeOld = !oldBusy;
+  let armed = null; // 待二次确认的目标会话文件
+  let timer = null;
+
+  const search = h("input", { placeholder: "搜会话标题 / 摘要 / 路径", oninput: () => { clearTimeout(timer); timer = setTimeout(render, 250); } });
+  const scopeBox = h("input", { type: "checkbox", checked: true, onchange: (e) => { onlyHere = e.target.checked; render(); } });
+  const closeBox = h("input", { type: "checkbox", checked: closeOld, onchange: (e) => { closeOld = e.target.checked; paintFoot(); } });
+  const listEl = h("div.sw-list");
+  const foot = h("div.sw-foot");
+  const body = h("div.sw", {},
+    h("div.sw-head", {}, search, h("label.sw-ck", {}, scopeBox, "只看当前目录")),
+    listEl,
+    foot,
+  );
+
+  function labelOf(s) {
+    return s.name || s.firstUserMessage || "未命名会话";
+  }
+
+  function paintFoot() {
+    foot.innerHTML = "";
+    if (!oldRunning) {
+      foot.append(h("span.sw-note", {}, "当前会话没有在跑的 pi 进程，只需打开目标会话"));
+      return;
+    }
+    closeBox.disabled = false;
+    foot.append(
+      h("label.sw-ck", {}, closeBox, `先关掉当前会话「${oldName}」的 pi 进程`),
+      oldBusy ? h("span.sw-warn", {}, "该会话正在跑任务，关掉会打断当前回合") : null,
+    );
+  }
+
+  function pick(s) {
+    if (s.file === S.current?.sessionFile) return toast("这已经是当前会话", "err");
+    if (armed !== s.file) {
+      armed = s.file;
+      paintRows();
+      return;
+    }
+    closeModal({ file: s.file });
+  }
+
+  let rows = [];
+  function paintRows() {
+    listEl.innerHTML = "";
+    if (!rows.length) {
+      listEl.append(h("div.empty", {}, onlyHere ? `当前目录下没找到别的会话（取消“只看当前目录”可看全部）` : "没找到匹配的会话"));
+      return;
+    }
+    for (const s of rows) {
+      const cur = s.file === S.current?.sessionFile;
+      const sameDir = s.cwd === here;
+      const run = (S.running || []).find((r) => r.sessionFile === s.file);
+      const item = h("div.sw-item" + (cur ? ".cur" : "") + (armed === s.file ? ".armed" : ""), { onclick: () => pick(s) },
+        h("div.sw-t", {}, labelOf(s)),
+        h("div.sw-m", {},
+          cur ? h("span.sw-tag.cur", {}, "当前") : null,
+          run ? h("span.sw-tag", {}, run.busy || run.streaming ? "进程在跑·忙" : "进程已开") : null,
+          !sameDir ? h("span.sw-tag.dir", {}, "其他目录") : null,
+          h("span", {}, fmtTime(s.modified)),
+          h("span", {}, `${s.messageCount} 条`),
+          h("span.sw-cwd", {}, s.cwd || ""),
+        ),
+        armed === s.file
+          ? h("div.sw-confirm", {},
+              h("span", {},
+                run
+                  ? `它已有 pi 进程在 ${run.cwd || "?"} 跑着，切过去就用那个目录（换会话不会改它的目录）`
+                  : (closeOld && oldRunning ? `将先关掉「${oldName}」的进程，再在 ${here} 打开`
+                    : `将在 ${here} 打开`)
+                  + (!run && !sameDir ? `（这个会话原本在 ${s.cwd || "?"}）` : "")),
+              h("button.btn.sm.primary", { onclick: (e) => { e.stopPropagation(); closeModal({ file: s.file }); } }, "确认换过去"),
+              h("button.btn.sm", { onclick: (e) => { e.stopPropagation(); armed = null; paintRows(); } }, "算了"),
+            )
+          : null,
+      );
+      listEl.append(item);
+    }
+  }
+
+  async function render() {
+    const q = (search.value || "").trim();
+    try {
+      const data = await api(`/api/sessions?q=${encodeURIComponent(q)}&limit=300`);
+      rows = (data.sessions || []).filter((s) => s.file !== S.current?.sessionFile);
+      if (onlyHere) rows = rows.filter((s) => s.cwd === here);
+      // 同目录优先、再按改动时间，让“接着干的会话”排在前面
+      rows.sort((a, b) => (Number(b.cwd === here) - Number(a.cwd === here)) || (new Date(b.modified) - new Date(a.modified)));
+      rows = rows.slice(0, 120);
+    } catch (e) {
+      rows = [];
+      listEl.innerHTML = "";
+      listEl.append(h("div.empty", {}, "会话列表没加载出来：" + (e.message || e)));
+      return;
+    }
+    paintRows();
+  }
+
+  paintFoot();
+  render();
+  const res = await openModal({ title: `换会话 · 工作目录保持 ${here}`, body, width: "640px", actions: [{ label: "取消", onClick: () => closeModal(null) }] });
+  if (!res?.file) return;
+  const target = rows.find((s) => s.file === res.file) || { file: res.file };
+  if (closeOld && oldRunning) {
+    await api("/api/close", { method: "POST", body: { id: oldId } }).catch((e) => toast("关掉原进程失败：" + e.message, "err"));
+  }
+  try {
+    let data = null;
+    try {
+      data = await api("/api/launch", { method: "POST", body: { sessionPath: target.file, cwd: here } });
+    } catch (e) {
+      // 当前目录不在工作区内（工作区只管文件/终端/启动这里）：问一句就重试
+      if (isOutsideError(e) && here && await addWorkspaceFlow(here, "当前目录不在工作区内")) {
+        data = await api("/api/launch", { method: "POST", body: { sessionPath: target.file, cwd: here } });
+      } else throw e;
+    }
+    await attachLaunched(data.session, !data.reused);
+    toast(`已换到 ${data.session.sessionName || data.session.label || "会话"} · 目录 ${here}` +
+      (closeOld && oldRunning ? "（原进程已关）" : "（原进程保留，列表可再打开）"));
+  } catch (e) {
     toast(`打开会话失败: ${e.message}`, "err");
   }
 }
@@ -891,6 +1139,7 @@ function dsKeys(e, input) {
 
 function attachDirSuggest(input, { apply = true } = {}) {
   if (!input || input.__dsAttached) return null;
+  if (!input.parentNode) return null;   // 还没入 DOM（弹窗里的输入框要在 openModal 后再接）
   input.__dsAttached = true;
   input.removeAttribute("list");        // 原生 datalist 换成自绘下拉
   input.dataset.dsNoApply = apply ? "0" : "1";
@@ -1176,11 +1425,16 @@ function paintSessionBar() {
     $("#sessionTitle").textContent = "未打开会话";
     $("#sessionMeta").textContent = "";
     $("#topSession").textContent = "未打开会话";
+    $("#topSession").classList.remove("clickable");
+    $("#switchSessionBtn").hidden = true;
     return;
   }
   $("#sessionTitle").textContent = s.sessionName || s.label || ("会话 " + String(s.sessionId || s.id).slice(0, 8));
   $("#sessionMeta").textContent = [s.cwd, s.sessionId ? String(s.sessionId).slice(0, 8) : "", s.ephemeral ? "临时" : ""].filter(Boolean).join(" · ");
   $("#topSession").textContent = s.sessionName || s.label || ("会话 " + String(s.sessionId || s.id).slice(0, 8));
+  $("#topSession").classList.add("clickable");
+  $("#topSession").title = "当前会话（点这里换会话）";
+  $("#switchSessionBtn").hidden = false;
 }
 
 /* 先看能不能进入这个目录：不在工作区 / 不存在时问用户加工作区 / 建目录，重试几轮。
@@ -2017,6 +2271,8 @@ async function sessionAction(fn, ...args) {
 
 function wireSessionActions() {
   $("#newSessionBtn").onclick = newSessionDialog;
+  $("#switchSessionBtn").onclick = () => switchSessionFlow();
+  $("#topSession").onclick = () => { if (S.current) switchSessionFlow(); };
   $("#sessionSearch").addEventListener("input", () => { clearTimeout(wireSessionActions._t); wireSessionActions._t = setTimeout(loadSessions, 250); });
   $("#renameBtn").onclick = async () => {
     const name = await ask("重命名会话", { value: S.current?.sessionName || "" });
@@ -2588,6 +2844,7 @@ async function boot() {
   setTopbarH();
   new ResizeObserver(setTopbarH).observe(tb);
   $("#sessionRefreshBtn").onclick = loadSessions;
+  $("#dirBtn").onclick = () => dirFlow();
   $("#selModeBtn").onclick = toggleSelMode;
 
   // 顶栏工作目录：回车应用，Esc 回到当前值
