@@ -1,0 +1,167 @@
+/** 工具卡片布局的真实几何测试（Headless Chrome + puppeteer）
+ *  验的不是 DOM 结构而是“量出来的宽度/行数”：命令自己一行、从最左铺到最右、
+ *  收起时折几行、展开后全铺开、窄屏下每行能放多少字。
+ *  需要：本机 `pi` 可执行 + 开发依赖 puppeteer（npm i -D puppeteer）。用法: node test/ui-layout-test.mjs */
+let puppeteer;
+try {
+  ({ default: puppeteer } = await import("puppeteer"));
+} catch {
+  console.log("跳过：这个测试需要 puppeteer（npm i -D puppeteer）");
+  process.exit(0);
+}
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+
+const PORT = 8860 + (process.pid % 60);
+const BASE = `http://127.0.0.1:${PORT}`;
+const ROOT = "/tmp/piweb-layout";
+const SESS = `${ROOT}/sessions`;
+const WS = `${ROOT}/ws`;
+
+// 单行很长 + 几行短的：既测折行也测换行
+const CMD = `set -euo pipefail
+rg -n --hidden --glob '!node_modules' "回收空闲|idleShutdownMs|keepSubagentSessions|liveWorkFor|partial|livenessReport" /root/pi-web/src /root/pi-web/public /root/pi-web/docs /root/pi-web/test | head -40
+node -e 'const a=[...Array(500)].map((_,i)=>i); console.log(a.filter(x=>x%7===0).length)'   # 这条命令故意拼得很长，用来量收起与展开时每行到底能放下多少个字符
+sed -n '380,430p' public/app.css
+ls -la node_modules | head -3 && du -sh .`; 
+
+fs.rmSync(ROOT, { recursive: true, force: true });
+for (const d of [WS, SESS, `${ROOT}/data`]) fs.mkdirSync(d, { recursive: true });
+
+const srv = spawn("node", ["/root/pi-web/server.js", "--host", "127.0.0.1", "--port", String(PORT),
+  "--workspace", WS, "--sessions-dir", SESS, "--data-dir", `${ROOT}/data`, "--no-auth"],
+{ stdio: ["ignore", "pipe", "pipe"] });
+srv.stderr.on("data", (d) => process.stderr.write("[srv!] " + d));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const api = async (p) => {
+  const r = await fetch(BASE + p);
+  if (!r.ok) throw new Error(`${p} -> ${r.status}`);
+  return r.json();
+};
+const ok = (cond, msg) => { if (!cond) throw new Error(msg); console.log("✓ " + msg); };
+
+let browser;
+try {
+  for (let i = 0; i < 80; i++) { try { await api("/api/health"); break; } catch { await sleep(200); } }
+
+  const sid = "01a22afb-317a-71a1-8cbc-093e650cac31";
+  const file = `${SESS}/2026-01-01T00-00-00-000Z_${sid}.jsonl`;
+  const t = (n) => `2026-01-01T00:00:0${n}.000Z`;
+  fs.writeFileSync(file, [
+    JSON.stringify({ type: "session", version: 3, id: sid, timestamp: t(0), cwd: WS }),
+    JSON.stringify({ type: "message", id: "u1", parentId: null, timestamp: t(1), message: { role: "user", content: [{ type: "text", text: "跑一下" }], usage: { input: 0, output: 0 } } }),
+    JSON.stringify({ type: "message", id: "a1", parentId: "u1", timestamp: t(2), message: { role: "assistant", provider: "local", model: "test", content: [{ type: "toolCall", id: "call1", name: "bash", arguments: { command: CMD } }], usage: { input: 10, output: 5 }, stopReason: "toolUse" } }),
+    JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: t(3), message: { role: "toolResult", toolCallId: "call1", toolName: "bash", content: [{ type: "text", text: "输出 1\n输出 2" }], isError: false } }),
+    JSON.stringify({ type: "message", id: "a2", parentId: "r1", timestamp: t(4), message: { role: "assistant", provider: "local", model: "test", content: [{ type: "toolCall", id: "call2", name: "edit", arguments: { path: "/root/pi-web/src/pi/manager.js", edits: [
+      { oldText: "if (idleMs > this.cfg.idleShutdownMs) {\n  this.close(s.meta.id);\n}", newText: "const live = this.liveWorkFor(s);\nif (live) return;\nif (idleMs > this.cfg.idleShutdownMs) {\n  this.close(s.meta.id);\n}" },
+      { oldText: "旧的一行", newText: "新的行", allowMultiple: true },
+    ] } }], usage: { input: 3, output: 4 }, stopReason: "toolUse" } }),
+    JSON.stringify({ type: "message", id: "r2", parentId: "a2", timestamp: t(5), message: { role: "toolResult", toolCallId: "call2", toolName: "edit", content: [{ type: "text", text: "已编辑 /root/pi-web/src/pi/manager.js" }], isError: false } }),
+  ].join("\n") + "\n");
+
+  try {
+    browser = await puppeteer.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+  } catch (e) {
+    console.log("跳过：本机起不了 Chrome（" + String(e.message).split("\n")[0] + "）");
+    process.exit(0);
+  }
+
+  const measure = async (pg, sel = "call1") => pg.evaluate((id) => {
+    const card = document.querySelector(`.toolcard[data-toolcall="${id}"]`);
+    const r = (el) => { const b = el.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: Math.round(b.width), h: Math.round(b.height) }; };
+    const args = card.querySelector(".args");
+    const cs = getComputedStyle(args);
+    // 每行能放多少字符：用同一个字体的 "0" 宽度算
+    const probe = document.createElement("span");
+    probe.style.cssText = `font:${cs.font};position:absolute;visibility:hidden`;
+    probe.textContent = "0000000000";
+    args.parentElement.append(probe);
+    const ch = probe.getBoundingClientRect().width / 10;
+    probe.remove();
+    return {
+      open: card.open,
+      card: r(card), sum: r(card.querySelector("summary")), args: r(args),
+      name: r(card.querySelector(".toolname")), meta: r(card.querySelector(".tmeta")),
+      scrollH: args.scrollHeight, clamp: cs.webkitLineClamp, lineH: parseFloat(cs.lineHeight) || 17,
+      perLine: Math.floor(args.getBoundingClientRect().width / ch),
+      text: args.textContent,
+      copy: (() => { const b = card.querySelector(".cmd-copy"); const r = b?.getBoundingClientRect(); return b ? { label: b.textContent, title: b.title, w: Math.round(r.width) } : null; })(),
+    };
+  }, sel);
+
+  const openSession = async (pg) => {
+    await pg.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+    await pg.waitForSelector('[data-sel-key^="f:"]', { timeout: 15000 });
+    await pg.click(`[data-sel-key="f:${file}"]`);
+    await pg.waitForSelector('.toolcard[data-toolcall="call1"]', { timeout: 20000 });
+    await sleep(600);
+  };
+
+  /* ---------- 宽屏 ---------- */
+  const pg = await browser.newPage();
+  await pg.setViewport({ width: 1280, height: 900 });
+  await openSession(pg);
+
+  let m = await measure(pg);
+  ok(!m.open, "宽屏：结果已完成的工具卡片默认收起");
+  ok(m.clamp === "4", `宽屏收起：命令折 4 行（实际 ${m.clamp}）`);
+  ok(m.args.h < m.scrollH, `宽屏收起：只展示前几行（${m.args.h}px / 全文 ${m.scrollH}px）`);
+  ok(m.args.h <= 4.4 * m.lineH, `宽屏收起：高度就是 4 行（${m.args.h}px ≈ ${Math.round(m.args.h / m.lineH)} 行）`);
+  ok(m.args.t >= m.meta.b - 2, `命令另起一行（在名字/时间那行下面：${m.args.t} > ${m.meta.b}）`);
+  ok(m.args.l <= m.sum.l + 10 && m.args.l < m.name.l, `命令从最左开始（${m.args.l}，比名字 ${m.name.l} 还靠左，即 ▸ 那一列）`);
+  ok(m.args.r >= m.sum.r - 10, `命令铺到最右（${m.args.r} vs 卡片右缘 ${m.sum.r}）`);
+  ok(m.perLine >= 60, `宽屏每行约 ${m.perLine} 个字符`);
+  ok(m.meta.r >= m.args.r - 2 && m.meta.r <= m.sum.r + 1, `时间/徽标仍在第一行右侧（${m.meta.r}）`);
+
+  await pg.click('.toolcard[data-toolcall="call1"] summary');
+  await sleep(250);
+  m = await measure(pg);
+  ok(m.open, "点一下可展开");
+  ok(m.args.h >= m.scrollH - 1, `展开后同一段全铺开（${m.args.h}px / 内容 ${m.scrollH}px，没有第二块）`);
+  ok(m.args.l <= m.sum.l + 10 && m.args.r >= m.sum.r - 10, "展开后同样占满整行宽度");
+  const out = await pg.$eval('.toolcard[data-toolcall="call1"] pre.out', (el) => ({ t: Math.round(el.getBoundingClientRect().top), txt: el.textContent }));
+  ok(out.t > m.args.b, "输出区接在命令后面");
+  ok(/输出 2/.test(out.txt), "输出内容还是输出，没跟命令混在一起");
+
+  /* ---------- edit 等其它工具：同一套布局 + 可读的旧/新 ---------- */
+  let e = await measure(pg, "call2");
+  ok(!e.open, "edit 卡片默认收起");
+  ok(e.args.l <= e.sum.l + 10 && e.args.l < e.name.l && e.args.r >= e.sum.r - 10, `edit：参数也从最左铺到最右（${e.args.l}→${e.args.r}）`);
+  ok(e.args.t >= e.meta.b - 2, "edit：参数也在名字/时间下面一行");
+  ok(/edits（2 处）:/.test(e.text), "edit：参数列成 edits（2 处）");
+  ok(/── 1 ──\n旧:\nif \(idleMs > this\.cfg\.idleShutdownMs\)/.test(e.text), "edit：旧内容原样贴（不缩进、不改样）");
+  ok(/新:\nconst live = this\.liveWorkFor\(s\);/.test(e.text), "edit：新内容原样贴");
+  ok(e.copy.label === "复制参数" && /复制完整参数/.test(e.copy.title), `edit：右上角是「复制参数」（${e.copy.title}）`);
+  await pg.click('.toolcard[data-toolcall="call2"] summary');
+  await sleep(250);
+  e = await measure(pg, "call2");
+  ok(e.open && e.args.h >= e.scrollH - 1, `edit 展开后旧/新全铺开（${e.args.h}px / 内容 ${e.scrollH}px）`);
+  ok(/全部替换/.test(e.text), "edit：allowMultiple 也能看见");
+  const out2 = await pg.$eval('.toolcard[data-toolcall="call2"] pre.out', (el) => el.textContent);
+  ok(/已编辑/.test(out2), "edit 的结果接在参数后面");
+
+  /* ---------- 手机 ---------- */
+  const mb = await browser.newPage();
+  await mb.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
+  await openSession(mb);
+  m = await measure(mb);
+  ok(m.clamp === "3", `手机收起：命令折 3 行（实际 ${m.clamp}）`);
+  ok(m.args.w >= 260, `手机：命令行宽 ${m.args.w}px（卡片宽 ${m.card.w}px，占 ${(100 * m.args.w / m.card.w).toFixed(0)}%）`);
+  ok(m.perLine >= 30, `手机每行约 ${m.perLine} 个字符（以前只有一竖条）`);
+  ok(m.args.l <= m.sum.l + 10 && m.args.r >= m.sum.r - 10, "手机上命令也是从最左到最右");
+
+  await mb.click('.toolcard[data-toolcall="call1"] summary');
+  await sleep(250);
+  const m2 = await measure(mb);
+  ok(m2.args.h >= m2.scrollH - 1, `手机展开后全铺开（${m2.args.h}px）`);
+  ok(m2.copy && m2.copy.w > 20, `手机展开时「复制」在右上角可见（${m2.copy.w}px）`);
+
+  console.log("\n全部通过");
+} catch (e) {
+  console.error("✗ 失败:", e.message);
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  srv.kill("SIGTERM");
+  setTimeout(() => process.exit(process.exitCode || 0), 300).unref();
+}

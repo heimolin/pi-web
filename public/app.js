@@ -1649,65 +1649,112 @@ function openImagePreview(src, title = "图片") {
   });
 }
 
-/* 展开前要折起来的文本：只看不全时靠 CSS 折行，DOM 里始码存全文
-   （只挡住极端长的命令，否则一行 summary 里塞几百 KB 没意义） */
+/* 展开前要折起来的文本：靠 CSS 折行，DOM 里存全文
+   （只挡住极端大的参数，否则一张卡片里塞几百 KB 没意义） */
 const capText = (s, n = 8000) => {
   const t = String(s ?? "");
-  return t.length > n ? `${t.slice(0, n)}\n…（命令过长，已省略中间部分，共 ${t.length} 字）` : t;
+  return t.length > n ? `${t.slice(0, n)}\n…（参数过长，已省略中间部分，共 ${t.length} 字）` : t;
 };
 
-/* 摘要行里的一行话参数（命令就是其中主体；展开时同一段文本直接铺开，不另起一块） */
-function argsSummary(a) {
-  if (!a) return "";
-  const main = a.path || a.command || a.pattern || a.file_path || a.query || "";
-  const mainKey = main ? Object.keys(a).find((x) => a[x] === main) : null;
-  const extra = Object.keys(a).filter((k) => k !== mainKey);
-  return [main, extra.map((k) => `${k}=${JSON.stringify(a[k])}`).join(" ")].filter(Boolean).join(" ");
+/* 参数 → 一段可读文本：主参数（命令/路径/查询）在第一行，短标量跟在后面，长文本与数组/对象各自成块
+   （bash 的命令、edit 的 edits[]、write 的 content 都能看全）。内容原样贴，不缩进，代码才能直接看懂。
+   展开时就是这一段直接铺开，不另起一块。 */
+function argsText(a) {
+  if (!a || typeof a !== "object") return "";
+  const MAIN = ["command", "path", "file_path", "pattern", "query", "url", "prompt"];
+  const mainKey = MAIN.find((k) => typeof a[k] === "string" && a[k]);
+  const head = mainKey ? String(a[mainKey]) : "";
+  const short = [];
+  const blocks = [];
+  for (const k of Object.keys(a)) {
+    if (k === mainKey || a[k] == null) continue;
+    const v = a[k];
+    if (typeof v === "number" || typeof v === "boolean") short.push(`${k}=${v}`);
+    else if (typeof v === "string") {
+      if (v.length <= 60 && !v.includes("\n")) short.push(`${k}=${v}`);
+      else blocks.push(`${k}（${v.length} 字）:\n${v}`);
+    } else if (Array.isArray(v)) {
+      if (!v.length) continue;
+      if (v.every((x) => x == null || ["string", "number", "boolean"].includes(typeof x))) {
+        const one = v.map((x) => (typeof x === "string" ? x : String(x))).join(", ");
+        if (one.length <= 60) short.push(`${k}=${one}`);
+        else blocks.push(`${k}（${v.length} 项）:\n` + v.map((x) => String(x)).join("\n"));
+      } else {
+        blocks.push(`${k}（${v.length} 处）:\n` + v.map((x, i) => `── ${i + 1} ──\n${fmtItem(x)}`).join("\n"));
+      }
+    } else blocks.push(`${k}:\n${JSON.stringify(v, null, 2)}`);
+  }
+  const first = [head, short.join("  ")].filter(Boolean).join("  ");
+  return [first, ...blocks].filter(Boolean).join("\n");
 }
-const fullCommandOf = (a) => (a && typeof a.command === "string" ? a.command : "");
-const cmdNote = (c) => `${c.includes("\n") ? `${c.split("\n").length} 行 / ` : ""}${c.length} 字`;
 
-/* 展开后才出现的“复制整条命令”（收起时只占一行摘要，不需要） */
-function cmdCopyEl(cmdText) {
+/* 数组项：edit 的 {oldText,newText} 这种写成人能读的“旧/新”，其余退到 JSON */
+function fmtItem(x) {
+  if (!x || typeof x !== "object") return String(x);
+  if (typeof x.oldText === "string" || typeof x.newText === "string") {
+    const p = [];
+    if (x.oldText != null) p.push(`旧:\n${x.oldText}`);
+    if (x.newText != null) p.push(`新:\n${x.newText}`);
+    if (x.allowMultiple) p.push("全部替换");
+    return p.join("\n");
+  }
+  return JSON.stringify(x, null, 2);
+}
+
+const fullCommandOf = (a) => (a && typeof a.command === "string" ? a.command : "");
+const txtNote = (c) => `${c.includes("\n") ? `${c.split("\n").length} 行 / ` : ""}${c.length} 字`;
+
+/* 展开后才出现的“复制整段参数”（收起时不占位） */
+function argsCopyEl(fullText, isCommand) {
+  const what = isCommand ? "命令" : "参数";
   return h("button.cmd-copy", {
-    title: `复制完整命令（${cmdNote(cmdText)}）`,
+    title: `复制完整${what}（${txtNote(fullText)}）`,
     onclick: async (e) => {
       e.preventDefault();
       e.stopPropagation();   // 不顶开/收起卡片
-      const ok = await copyText(cmdText);
-      toast(ok ? `已复制命令（${cmdNote(cmdText)}）` : "复制失败，请手动选择", ok ? "" : "err");
+      const ok = await copyText(fullText);
+      toast(ok ? `已复制${what}（${txtNote(fullText)}）` : "复制失败，请手动选择", ok ? "" : "err");
     },
-  }, "复制命令");
+  }, "复制" + what);
 }
 
 function toolCardEl(name, args, toolCallId, ts) {
-  const cmdText = fullCommandOf(args);
-  const argsEl = h("span.args", {}, capText(argsSummary(args)));
+  const isCmd = !!fullCommandOf(args);
+  // 顶行：名字 + 徒章/时间（靠右）；参数自己一行，从最左铺到最右
+  const argsEl = h("span.args", {}, capText(argsText(args)));
+  const badge = h("span.badge", {}, "运行中");
   const when = h("span.when", { title: ts ? new Date(ts).toLocaleString() : "" }, fmtStamp(ts));
+  const meta = h("span.tmeta", {}, badge, when);
   const pre = h("pre.out", {}, "…");
   const imgs = h("div.tool-imgs.hidden");
-  const setArgs = (a) => {
-    argsEl.textContent = capText(argsSummary(a));
-    const cmd = fullCommandOf(a);
-    if (cmd && !card.querySelector(".cmd-copy")) card.querySelector("summary").insertBefore(cmdCopyEl(cmd), argsEl.nextSibling);
+  let copyBtn = null;
+  const setCopy = (text, cmd) => {
+    if (copyBtn) copyBtn.remove();
+    copyBtn = text ? argsCopyEl(text, cmd) : null;
+    if (copyBtn) meta.insertBefore(copyBtn, badge);
   };
+  setCopy(argsEl.textContent, isCmd);
   const card = h("details.toolcard", { "data-toolcall": toolCallId || "" },
-    h("summary", {}, h("span.toolname", {}, name || "tool"), argsEl,
-      cmdText ? cmdCopyEl(cmdText) : null, h("span.badge", {}, "运行中"), when),
+    h("summary", {}, h("span.toolname", {}, name || "tool"), argsEl, meta),
     pre,
     imgs,
   );
-  // 流式工具调用在 start 时还没有参数，end 时回填：命令得马上能看到
-  card.setArgs = setArgs;
-  // 展开后想选命令文本：拖选完的那一下 click 不应把卡片收起
+  // 流式工具调用在 start 时还没有参数，end 时回填：参数得马上能看到
+  card.setArgs = (a) => {
+    argsEl.textContent = capText(argsText(a));
+    setCopy(argsEl.textContent, fullCommandOf(a));
+  };
+  // 展开后要在参数区里选文本 / 滚动（几万字时它有内部滚动条）：
+  // 这一区域内的 click 不收起卡片，想收起点名字那行就行
   card.addEventListener("click", (e) => {
     if (!card.open || !e.target.closest("summary")) return;
     const sel = window.getSelection?.();
-    if (sel && !sel.isCollapsed && sel.anchorNode && argsEl.contains(sel.anchorNode)) e.preventDefault();
+    const selecting = sel && !sel.isCollapsed && sel.anchorNode && argsEl.contains(sel.anchorNode);
+    const scrollable = argsEl.scrollHeight > argsEl.clientHeight + 2;
+    if (e.target.closest(".args") && (selecting || scrollable)) e.preventDefault();
   }, true);
   card.update = (text, kind) => {
     pre.textContent = text;
-    const badge = card.querySelector(".badge");
     badge.textContent = kind === "err" ? "错误" : kind === "run" ? "运行中" : "完成";
     badge.className = "badge " + (kind === "err" ? "err" : kind === "ok" ? "ok" : "");
     if (kind !== "run") card.open = false;
