@@ -21,6 +21,8 @@ const DEFAULTS = {
   trustProxy: false,
   maxSessions: 6,
   idleShutdownMs: 30 * 60 * 1000,
+  keepSubagentSessions: true,
+  subagentHoldMaxMs: 24 * 60 * 60 * 1000,
   eventBuffer: 400,
   uploadMaxBytes: 200 * 1024 * 1024,
   readOnly: false,
@@ -47,6 +49,8 @@ function parseArgs(argv) {
     else if (a === "--trust-proxy") out.trustProxy = true;
     else if (a === "--max-sessions") out.maxSessions = Number(next());
     else if (a === "--idle-minutes") out.idleShutdownMs = Number(next()) * 60 * 1000;
+    else if (a === "--no-keep-subagent-sessions") out.keepSubagentSessions = false;
+    else if (a === "--subagent-hold-hours") out.subagentHoldMaxMs = Number(next()) * 60 * 60 * 1000;
     else if (a === "--read-only") out.readOnly = true;
     else if (a === "--config") out.configFile = next();
     else if (a === "--help" || a === "-h") out.help = true;
@@ -78,6 +82,8 @@ const USAGE = `pi-web — 在浏览器中控制本地 pi
       --trust-proxy      信任 X-Forwarded-For 里的客户端 IP（反向代理后）
       --max-sessions <n> 最大并发 pi 进程数 (默认 6)
       --idle-minutes <n> 空闲 pi 进程回收时间，分钟 (默认 30)
+      --no-keep-subagent-sessions  即使有后台子代理在跑也照空闲回收（默认不回收）
+      --subagent-hold-hours <n>    后台子代理最长可挡回收多少小时 (默认 24)
       --read-only        只读模式（禁止写文件/删除/执行）
       --config <file>    指定配置文件 (默认 ./config.json)
 
@@ -85,6 +91,7 @@ const USAGE = `pi-web — 在浏览器中控制本地 pi
           PI_WEB_PI_BIN PI_WEB_SESSIONS_DIR PI_WEB_DATA_DIR PI_WEB_CONFIG
           PI_WEB_AUTH PI_WEB_TRUSTED_NETWORKS PI_WEB_TRUST_PROXY
           PI_WEB_MAX_SESSIONS PI_WEB_IDLE_MINUTES PI_WEB_READ_ONLY
+          PI_WEB_KEEP_SUBAGENT_SESSIONS PI_WEB_SUBAGENT_HOLD_MAX_HOURS
 `;
 
 export function loadConfig(argv = process.argv.slice(2)) {
@@ -142,6 +149,16 @@ export function loadConfig(argv = process.argv.slice(2)) {
       env.PI_WEB_MAX_SESSIONS ? Number(env.PI_WEB_MAX_SESSIONS) : undefined, fileCfg.maxSessions),
     idleShutdownMs: pick("idleShutdownMs", opts.idleShutdownMs,
       env.PI_WEB_IDLE_MINUTES ? Number(env.PI_WEB_IDLE_MINUTES) * 60 * 1000 : undefined, fileCfg.idleShutdownMs),
+    keepSubagentSessions: opts.keepSubagentSessions !== undefined
+      ? !!opts.keepSubagentSessions
+      : env.PI_WEB_KEEP_SUBAGENT_SESSIONS !== undefined
+        ? !/^(0|false|no|off)$/i.test(String(env.PI_WEB_KEEP_SUBAGENT_SESSIONS).trim())
+        : fileCfg.keepSubagentSessions !== undefined
+          ? !!fileCfg.keepSubagentSessions
+          : DEFAULTS.keepSubagentSessions,
+    subagentHoldMaxMs: pick("subagentHoldMaxMs", opts.subagentHoldMaxMs,
+      env.PI_WEB_SUBAGENT_HOLD_MAX_HOURS ? Number(env.PI_WEB_SUBAGENT_HOLD_MAX_HOURS) * 60 * 60 * 1000 : undefined,
+      fileCfg.subagentHoldMaxMs),
     eventBuffer: fileCfg.eventBuffer || DEFAULTS.eventBuffer,
     uploadMaxBytes: fileCfg.uploadMaxBytes || DEFAULTS.uploadMaxBytes,
     readOnly: opts.readOnly || env.PI_WEB_READ_ONLY === "1" || !!fileCfg.readOnly,

@@ -1,6 +1,17 @@
 import { PiRpc } from "./rpc.js";
 import { startPartial, applyAssistantEvent } from "./partial.js";
 import { RingBuffer, uuid } from "../util.js";
+import {
+  scanAsyncRuns,
+  classifyRun,
+  sessionIdentityKeys,
+  runMatchesSession,
+  pendingResultDirs,
+  matchPending,
+  audit,
+  recentAudit,
+  livenessRoots,
+} from "./liveness.js";
 
 /** Owns the set of live `pi --mode rpc` processes. */
 export class PiManager {
@@ -8,6 +19,9 @@ export class PiManager {
     this.cfg = cfg;
     this.sessions = new Map(); // id -> { meta, rpc, ring, clients, ... }
     this.gcTimer = null;
+    this.liveRuns = [];     // 后台子代理运行状态（pi-subagents 落盘的 status.json）
+    this.pendingDirs = [];  // 跑完但还没送达的结果目录
+    this.liveScanAt = 0;
   }
 
   startGc() {
@@ -19,13 +33,98 @@ export class PiManager {
     if (this.gcTimer) clearInterval(this.gcTimer);
   }
 
+  /** 跑一轮回收判断（定时器和测试都走这里） */
+  gcOnce() {
+    this.#gc();
+  }
+
+  /** pi 子进程看到的环境（config.piEnv 会覆盖），pi-subagents 的临时目录由它决定 */
+  #livenessEnv() {
+    return this.cfg.piEnv && Object.keys(this.cfg.piEnv).length ? { ...process.env, ...this.cfg.piEnv } : process.env;
+  }
+
+  /** 后台子代理状态扫描（15s 缓存；同步读盘，但只读活跃目录，列表刷新不会被它拖慢） */
+  #liveScan(now = Date.now(), force = false) {
+    if (force || now - this.liveScanAt > 15_000) {
+      const env = this.#livenessEnv();
+      try {
+        this.liveRuns = scanAsyncRuns(env, now);
+      } catch {
+        this.liveRuns = [];
+      }
+      try {
+        this.pendingDirs = pendingResultDirs(env);
+      } catch {
+        this.pendingDirs = [];
+      }
+      this.liveScanAt = now;
+    }
+    return { runs: this.liveRuns, pendingDirs: this.pendingDirs };
+  }
+
+  /**
+   * 这个会话还有没有“后台子代理的工作”。后台子代理是脱离会话进程的 runner，
+   * 跑完只把唤醒投给启动它的那个 pi 进程；进程被回收，唤醒就永久丢掉。
+   * 返回 null 表示该会话无法判断（临时会话）或功能已关。
+   */
+  liveWorkFor(s, { now = Date.now(), force = false } = {}) {
+    if (this.cfg.keepSubagentSessions === false) return null;
+    const keys = sessionIdentityKeys(s);
+    if (!keys.size) return null;
+    const selfPid = s.rpc?.child?.pid || null;
+    const { runs: allRuns, pendingDirs } = this.#liveScan(now, force);
+    const runs = [];
+    for (const run of allRuns) {
+      const via = runMatchesSession(run, keys, selfPid);
+      if (!via) continue;
+      const verdict = classifyRun(run, { now, holdMaxMs: this.cfg.subagentHoldMaxMs });
+      if (!verdict.live) continue;
+      runs.push({
+        runId: run.runId,
+        state: run.state,
+        agents: run.agents,
+        via,
+        why: verdict.why,
+        pid: run.pid,
+        marked: run.marked,
+        startedAt: run.startedAt,
+        deadlineAt: run.deadlineAt,
+      });
+    }
+    const pending = matchPending(pendingDirs, keys);
+    return { runs, pending: pending.count, pendingDetail: pending.found };
+  }
+
   #gc() {
     const now = Date.now();
     for (const s of [...this.sessions.values()]) {
       const idleMs = now - s.lastActivity;
-      // 正在跑任务（busy / partial）的进程不因空闲回收，否则会把任务掉在地上
+      // 正在跑任务（busy / partial）的进程不因空闲回收，否则会把任务掉在地上。
+      // 但“没在输出”不等于“没事干”：挂着后台子代理的会话正是这种状态，
+      // 按 busy/partial 判断会恰好回收掉那个等着被唤醒的进程。
       if (s.clients.size === 0 && !s.busy && !s.partial && idleMs > this.cfg.idleShutdownMs) {
+        const held = this.liveWorkFor(s, { now });
+        const waiting = held ? held.runs.length + held.pending : 0;
+        if (waiting > 0) {
+          const sig = `${held.runs.map((r) => r.runId).join(",")}|p${held.pending}`;
+          if (s.holdSig !== sig) {
+            s.holdSig = sig;
+            const detail = [
+              ...held.runs.map((r) => `${(r.agents && r.agents.join("/")) || r.runId.slice(0, 8)}:${r.state}`),
+              held.pending ? `${held.pending} 条结果待送达` : null,
+            ].filter(Boolean).join(", ");
+            console.log(`[pi-web] 会话 ${s.meta.id} 空闲 ${Math.round(idleMs / 1000)}s，但后台子代理还没结束（${detail}），不回收`);
+            audit("hold", { id: s.meta.id, sessionFile: s.meta.sessionFile, runs: held.runs.length, pending: held.pending, idleSeconds: Math.round(idleMs / 1000) });
+          }
+          continue;
+        }
+        if (s.holdSig) {
+          console.log(`[pi-web] 会话 ${s.meta.id} 的后台子代理都结束了，恢复空闲回收`);
+          audit("release", { id: s.meta.id, sessionFile: s.meta.sessionFile });
+          s.holdSig = null;
+        }
         console.log(`[pi-web] 回收空闲 pi 进程 ${s.meta.id} (${Math.round(idleMs / 1000)}s)`);
+        audit("reap", { id: s.meta.id, sessionFile: s.meta.sessionFile, idleSeconds: Math.round(idleMs / 1000) });
         this.close(s.meta.id);
       }
     }
@@ -49,7 +148,87 @@ export class PiManager {
       exit: s.rpc.exited,
       stderrTail: s.rpc.stderrTail.slice(-8),
       state: s.state,
+      liveWork: this.#liveWorkBadge(s),
     };
+  }
+
+  /** 列表用的轻量信息：后台子代理数量 + 待送达结果数 */
+  #liveWorkBadge(s) {
+    const w = this.liveWorkFor(s);
+    if (!w || (!w.runs.length && !w.pending)) return null;
+    return {
+      runs: w.runs.length,
+      pending: w.pending,
+      states: w.runs.map((r) => `${(r.agents && r.agents.join("/")) || r.runId.slice(0, 8)}:${r.state}`),
+    };
+  }
+
+  /** 回收判断的现场快照，给 /api/sessions/liveness 用 */
+  livenessReport() {
+    const now = Date.now();
+    this.#liveScan(now, true);
+    const sessions = [];
+    for (const s of this.sessions.values()) {
+      const w = this.liveWorkFor(s, { now });
+      sessions.push({
+        id: s.meta.id,
+        cwd: s.meta.cwd,
+        sessionFile: s.meta.sessionFile || s.meta.openedSession || null,
+        sessionId: s.meta.sessionId || null,
+        pid: s.rpc?.child?.pid || null,
+        running: s.rpc.running,
+        busy: !!s.busy,
+        clientCount: s.clients.size,
+        idleSeconds: Math.round((now - s.lastActivity) / 1000),
+        held: w ? w.runs : null,
+        pendingResults: w ? w.pending : null,
+      });
+    }
+    const live = [];
+    for (const run of this.liveRuns) {
+      const verdict = classifyRun(run, { now, holdMaxMs: this.cfg.subagentHoldMaxMs });
+      if (!verdict.live) continue;
+      live.push({
+        runId: run.runId,
+        state: run.state,
+        agents: run.agents,
+        sessionId: run.sessionId,
+        runnerPid: run.pid,
+        ownerPid: run.ownerPid,
+        ownerPidAlive: run.ownerPidAlive,
+        marked: run.marked,
+        startedAt: run.startedAt,
+        deadlineAt: run.deadlineAt,
+        why: verdict.why,
+      });
+    }
+    return {
+      now,
+      idleShutdownMs: this.cfg.idleShutdownMs,
+      keepSubagentSessions: this.cfg.keepSubagentSessions !== false,
+      subagentHoldMaxMs: this.cfg.subagentHoldMaxMs,
+      roots: livenessRoots(this.#livenessEnv()),
+      sessions,
+      liveRuns: live,
+      // 不属于任何在跑进程的活跃 run：子代理的活还在，但唤醒对象已经没了（被回收 / 进程被杀）
+      orphans: live.filter((r) => !this.#ownerOf(r, now)).map((r) => ({
+        runId: r.runId,
+        sessionId: r.sessionId,
+        state: r.state,
+        agents: r.agents,
+        runnerPid: r.runnerPid,
+        ownerPid: r.ownerPid,
+        ownerPidAlive: r.ownerPidAlive,
+      })),
+      recent: recentAudit(),
+    };
+  }
+
+  #ownerOf(run, now) {
+    for (const s of this.sessions.values()) {
+      if (runMatchesSession(run, sessionIdentityKeys(s), s.rpc?.child?.pid || null)) return s.meta.id;
+    }
+    return null;
   }
 
   get(id) {
@@ -103,6 +282,18 @@ export class PiManager {
       this.#broadcast(session, { type: "extension_ui_request", ...rec });
     };
     rpc.onExit = (info) => {
+      // 不是 pi-web 主动关的（close() 会先把 onExit 清空）：崩溃 / 被 OOM 杀 / pi 自己退出。
+      // 记下 code/signal，方便区分“被空闲回收”和“被内核杀掉”。
+      const held = this.liveWorkFor(session, { force: true });
+      console.log(`[pi-web] pi 进程退出 ${id} code=${info?.code ?? "-"} signal=${info?.signal ?? "-"}${held && (held.runs.length || held.pending) ? `（还有 ${held.runs.length} 个后台子代理在跑、${held.pending} 条结果待送达）` : ""}`);
+      audit("pi_exit", {
+        id,
+        sessionFile: session.meta.sessionFile || session.meta.openedSession || null,
+        code: info?.code ?? null,
+        signal: info?.signal ?? null,
+        liveRuns: held ? held.runs.length : null,
+        pendingResults: held ? held.pending : null,
+      });
       this.#broadcast(session, { type: "pi_exit", ...info, sessionId: id });
       for (const ws of session.clients) {
         try {
