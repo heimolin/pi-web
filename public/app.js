@@ -1649,31 +1649,14 @@ function openImagePreview(src, title = "图片") {
   });
 }
 
-/* 长文本在摘要行里先截断；完整内容展开后看 */
-const capText = (s, n = 400) => {
+/* 展开前要折起来的文本：只看不全时靠 CSS 折行，DOM 里始码存全文
+   （只挡住极端长的命令，否则一行 summary 里塞几百 KB 没意义） */
+const capText = (s, n = 8000) => {
   const t = String(s ?? "");
-  return t.length > n ? `${t.slice(0, n)}…（展开看全，共 ${t.length} 字）` : t;
+  return t.length > n ? `${t.slice(0, n)}\n…（命令过长，已省略中间部分，共 ${t.length} 字）` : t;
 };
 
-/* 展开后的完整命令块（长命令 / 多行 heredoc 能看完，带复制） */
-function cmdBlockEl(cmdText) {
-  return h("div.tool-cmd", {},
-    h("div.tool-cmd-head", {},
-      h("span", {}, "完整命令"),
-      cmdText.includes("\n") ? h("span", {}, `${cmdText.split("\n").length} 行`) : null,
-      cmdText.length > 200 ? h("span", {}, `${cmdText.length} 字`) : null,
-      h("button.btn.sm", {
-        onclick: async (e) => {
-          e.stopPropagation();
-          const ok = await copyText(cmdText);
-          toast(ok ? "已复制命令" : "复制失败，请手动选择", ok ? "" : "err");
-        },
-      }, "复制"),
-    ),
-    h("pre", {}, cmdText));
-}
-
-/* 摘要行里的一行话参数 + 展开后要显示的完整命令 */
+/* 摘要行里的一行话参数（命令就是其中主体；展开时同一段文本直接铺开，不另起一块） */
 function argsSummary(a) {
   if (!a) return "";
   const main = a.path || a.command || a.pattern || a.file_path || a.query || "";
@@ -1682,28 +1665,46 @@ function argsSummary(a) {
   return [main, extra.map((k) => `${k}=${JSON.stringify(a[k])}`).join(" ")].filter(Boolean).join(" ");
 }
 const fullCommandOf = (a) => (a && typeof a.command === "string" ? a.command : "");
+const cmdNote = (c) => `${c.includes("\n") ? `${c.split("\n").length} 行 / ` : ""}${c.length} 字`;
+
+/* 展开后才出现的“复制整条命令”（收起时只占一行摘要，不需要） */
+function cmdCopyEl(cmdText) {
+  return h("button.cmd-copy", {
+    title: `复制完整命令（${cmdNote(cmdText)}）`,
+    onclick: async (e) => {
+      e.preventDefault();
+      e.stopPropagation();   // 不顶开/收起卡片
+      const ok = await copyText(cmdText);
+      toast(ok ? `已复制命令（${cmdNote(cmdText)}）` : "复制失败，请手动选择", ok ? "" : "err");
+    },
+  }, "复制命令");
+}
 
 function toolCardEl(name, args, toolCallId, ts) {
-  const shownArgs = capText(argsSummary(args), 240);
   const cmdText = fullCommandOf(args);
+  const argsEl = h("span.args", {}, capText(argsSummary(args)));
   const when = h("span.when", { title: ts ? new Date(ts).toLocaleString() : "" }, fmtStamp(ts));
   const pre = h("pre.out", {}, "…");
   const imgs = h("div.tool-imgs.hidden");
+  const setArgs = (a) => {
+    argsEl.textContent = capText(argsSummary(a));
+    const cmd = fullCommandOf(a);
+    if (cmd && !card.querySelector(".cmd-copy")) card.querySelector("summary").insertBefore(cmdCopyEl(cmd), argsEl.nextSibling);
+  };
   const card = h("details.toolcard", { "data-toolcall": toolCallId || "" },
-    h("summary", {}, h("span.toolname", {}, name || "tool"), shownArgs ? h("span.args", {}, shownArgs) : null, h("span.badge", {}, "运行中"), when),
-    cmdText ? cmdBlockEl(cmdText) : null,
+    h("summary", {}, h("span.toolname", {}, name || "tool"), argsEl,
+      cmdText ? cmdCopyEl(cmdText) : null, h("span.badge", {}, "运行中"), when),
     pre,
     imgs,
   );
   // 流式工具调用在 start 时还没有参数，end 时回填：命令得马上能看到
-  card.setArgs = (a) => {
-    const text = capText(argsSummary(a), 240);
-    const span = card.querySelector(".args");
-    if (text && !span) card.querySelector("summary").insertBefore(h("span.args", {}, text), card.querySelector(".badge"));
-    else if (text) span.textContent = text;
-    const cmd = fullCommandOf(a);
-    if (cmd && !card.querySelector(".tool-cmd")) card.insertBefore(cmdBlockEl(cmd), pre);
-  };
+  card.setArgs = setArgs;
+  // 展开后想选命令文本：拖选完的那一下 click 不应把卡片收起
+  card.addEventListener("click", (e) => {
+    if (!card.open || !e.target.closest("summary")) return;
+    const sel = window.getSelection?.();
+    if (sel && !sel.isCollapsed && sel.anchorNode && argsEl.contains(sel.anchorNode)) e.preventDefault();
+  }, true);
   card.update = (text, kind) => {
     pre.textContent = text;
     const badge = card.querySelector(".badge");

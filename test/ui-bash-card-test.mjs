@@ -91,26 +91,26 @@ try {
   const args = card.querySelector(".args");
   assert.ok(args, "摘要行应有命令");
   assert.match(args.textContent, /set -euo pipefail/);
-  assert.ok(args.textContent.length > 200, `摘要行应带出足够长的命令，实际 ${args.textContent.length} 字`);
-  assert.match(args.textContent, /展开看全/);
-  const cmdBox = card.querySelector(".tool-cmd pre");
-  assert.ok(cmdBox, "展开后要有完整命令块");
-  assert.equal(cmdBox.textContent, CMD, "完整命令必须一字不差");
-  assert.match(card.querySelector(".tool-cmd-head").textContent, /4 行/);
-  assert.match(card.querySelector(".tool-cmd-head").textContent, /完整命令/);
-  assert.ok(card.querySelector(".tool-cmd-head button"), "完整命令要能一键复制");
-  assert.match(card.querySelector("pre.out").textContent, /命令输出 2/, "输出区仍是输出，不会被命令顶掉");
-  console.log(`✓ bash 卡片：摘要行带 ${args.textContent.length} 字命令，展开后有完整 ${CMD.length} 字命令块（含复制）`);
+  // DOM 里存全文：收起/展开是同一块文本靠 CSS 折行，不是“摘要 + 另起一块重复一遍”
+  assert.equal(args.textContent, CMD, "命令要一字不差存在摘要里");
+  assert.equal(card.querySelector(".tool-cmd"), null, "不应再有独立的完整命令块（会和摘要重复）");
+  assert.ok(card.querySelector("summary .cmd-copy"), "展开时要能复制整条命令");
+  assert.match(card.querySelector(".cmd-copy").title, /4 行 \/ \d+ 字/);
+  assert.match(card.querySelector("pre.out").textContent, /命令输出 2/, "输出区紧跟在命令后面");
+  console.log(`✓ bash 卡片：${CMD.length} 字 / 4 行命令就在摘要里，收起折行、展开同段铺开，带「复制命令」`);
 
-  // CSS：命令不再被单行 nowrap 挤扁；窄屏不再隐藏上下文统计
+  // CSS：收起时多给几行、展开同段不折；命令不再被单行 nowrap 挤扁；窄屏不隐藏上下文统计
   const css = await (await fetch(BASE + "/app.css")).text();
   const argsRule = /\.toolcard \.args \{[^}]*\}/.exec(css)?.[0] || "";
-  assert.ok(argsRule.includes("-webkit-line-clamp"), ".args 应允许多行");
+  assert.ok(argsRule.includes("-webkit-line-clamp: var(--cmd-lines)"), ".args 收起时要按行数折");
   assert.ok(!argsRule.includes("white-space: nowrap"), ".args 不该再是单行省略");
+  assert.ok(/\.toolcard\[open\] > summary \.args \{[^}]*-webkit-line-clamp: unset/.test(css), "展开后同一段要铺开");
+  assert.match(css, /--cmd-lines: 4/);
+  assert.match(css, /--cmd-lines: 3/);
   const m880 = /@media \(max-width: 880px\) \{[\s\S]*?\n\}/.exec(css)?.[0] || "";
   assert.ok(!/\.ctx \{ display: none/.test(m880), "880px 下不能再隐藏 .ctx");
   assert.ok(/\.ctx \{[\s\S]*?display: inline-flex/.test(m880), "880px 下 .ctx 要显示（短版）");
-  console.log("✓ CSS：.args 多行显示；≤880px 显示精简版上下文统计，≤480px 只剩百分比与费用");
+  console.log("✓ CSS：收起折 4 行（窄屏 3 行），展开同段铺开；≤880px 显示精简版统计，≤480px 只剩百分比与费用");
 
   // 真实 pi：跑一条 ! 命令（本地执行，不花 token），看实时卡片也要带完整命令
   const inp = $("#input");
@@ -120,9 +120,10 @@ try {
   const bc = doc.querySelector("[data-bash-id]");
   assert.ok(bc, "! 命令的卡片没出现");
   assert.match(bc.querySelector(".toolname").textContent, /^bash$/);
-  assert.ok(bc.querySelector(".tool-cmd pre")?.textContent.includes("rg -n"), "! 命令也要有完整命令块");
+  assert.ok(bc.querySelector(".args").textContent.includes("rg -n"), "! 命令要在摘要里");
+  assert.ok(bc.querySelector("summary .cmd-copy"), "! 命令也要能复制整条");
   assert.match(bc.querySelector("pre.out").textContent, /idleShutdownMs|回收空闲/, "! 命令输出要落在输出区");
-  console.log("✓ 实时 ! 命令：卡片带完整命令块，输出落在输出区");
+  console.log("✓ 实时 ! 命令：命令在摘要里、可复制整条，输出紧跟在后");
 
   window.close();
   console.log("\n全部通过");
