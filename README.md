@@ -100,6 +100,8 @@ node server.js --help     # 完整参数
 | 反代取真实 IP | `--trust-proxy` | `PI_WEB_TRUST_PROXY=1` | `trustProxy` | `false` |
 | 最大并发 pi 进程 | `--max-sessions` | `PI_WEB_MAX_SESSIONS` | `maxSessions` | `6` |
 | 空闲回收（分钟） | `--idle-minutes` | `PI_WEB_IDLE_MINUTES` | `idleShutdownMs`(ms) | `30` |
+| 有后台子代理时不回收 | `--no-keep-subagent-sessions` 关掉 | `PI_WEB_KEEP_SUBAGENT_SESSIONS=0` 关掉 | `keepSubagentSessions` | `true` |
+| 后台子代理最长挡回收（小时） | `--subagent-hold-hours <n>` | `PI_WEB_SUBAGENT_HOLD_MAX_HOURS` | `subagentHoldMaxMs`(ms) | `24` |
 | 只读模式 | `--read-only` | `PI_WEB_READ_ONLY=1` | `readOnly` | `false` |
 | 配置文件路径 | `--config` | `PI_WEB_CONFIG` | – | `./config.json` |
 | 事件缓冲 | – | – | `eventBuffer` | `400` |
@@ -218,6 +220,9 @@ HTTPS 额外好处：浏览器剪贴板 API 只在 HTTPS 或 localhost 下可用
 | 界面能开但刷新后消息不全 | 历史由服务端直接读会话文件（`GET /api/sessions/messages`，按 entry 游标分页），不依赖事件缓冲；事件缓冲 `eventBuffer` 只影响断线期间的**增量事件**重放，太小只会丢掉正在流式输出的那几条的中间过程，可增大 `eventBuffer` |
 | 打开长会话要等很久 / 历史看着像丢了 | 已经不走 `get_messages`（几十秒、几十 MB），而是直接读 JSONL；若仍失败会显示「会话历史没加载出来」与重试按钮（不是“还没有消息”），同时看 `journalctl -u pi-web` |
 | 服务重启后全部要重新登录 | `data/secret.key` 被删/换了（预期行为） |
+| 异步子代理跑了几十分钟，跑完却没唤醒主会话 | 先看 `curl -s <地址>/api/sessions/liveness`：`sessions[].held` 空、`recent` 里有 `reap` 条目，就是主会话进程被空闲回收了（唤醒只能投给启动它的那个 pi 进程，进程没了通知就没人收）。已修：有后台子代理在跑就跳过空闲回收（`keepSubagentSessions`，默认开）。子代理的活没丢，结果在 `async-subagent-results/result-pending/` 里等下一次打开该会话时补送 |
+| 分不清是自己关的还是被内存杀掉 | `journalctl -u pi-web \| grep -E "回收空闲\|pi 进程退出"`：有「回收空闲 pi 进程」= pi-web 按空闲关的；只有「pi 进程退出 code=null signal=SIGKILL」且没有回收行 = 被外部杀（常见 OOM，再查 `journalctl -k \| grep -i oom`）；日志里「还有 N 个后台子代理在跑」= 掉唤醒的那次 |
+| `systemctl restart pi-web` 后正在跑的 pi 全没了 | 预期：pi 是 pi-web 的子进程，服务重启会带走它们（会话文件保留，列表里可重开）。要重启先确认没有会话挂着后台子代理 |
 
 ## 9. 目录结构
 
@@ -244,10 +249,14 @@ data/                          运行时生成：secret.key、workspaces.json（
 ## 10. 开发与维护
 
 ```bash
-npm run check          # 语法检查（server.js + src/**/*.js）
+npm run check          # 语法检查（server.js + public/app.js + src/ + test/）
+npm test               # 回收判断 + 目录统计的回归测试（不联网、不花钱）
+npm run test:ui        # 界面回归测试：换会话（目录不变）、侧栏「目录…」（需要 devDep jsdom）
+npm run test:all       # 上面两个
 npm run copy-vendor    # 升级 @xterm/* 后重新生成 public/vendor（前端不走 CDN，这份产物要提交）
 ```
 
+- `test/liveness-test.mjs`：喂假的后台子代理状态文件，验证「有子代理在跑就不回收 / runner 死了照样回收 / 结果待送达也不回收」；`test/ui-*.mjs` 会真起 pi-web + pi 进程再用 jsdom 点界面（要 `npm i -D jsdom`，不发消息所以不花 token）。
 - 界面功能与交互细节：[docs/usage.md](docs/usage.md)
 - RPC 能力对应表、已知限制：[docs/rpc.md](docs/rpc.md)
 - 提交前确认没有把本机信息写进代码：内网地址、绝对路径、账号信息都属于部署配置，应走 `config.json` / `config.env` / 环境变量，而不是写死在仓库里。

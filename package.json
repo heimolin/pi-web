@@ -11,11 +11,14 @@
     "start": "node server.js",
     "start:lan": "node server.js --host 0.0.0.0",
     "run": "bash scripts/run.sh",
-    "check": "sh -c 'for f in server.js $(find src -name \"*.js\"); do node --check \"$f\" || exit 1; done; echo \"syntax ok\"'",
+    "check": "sh -c 'for f in server.js public/app.js $(find src test -name \"*.js\" -o -name \"*.mjs\"); do node --check \"$f\" || exit 1; done; echo \"syntax ok\"'",
+    "test": "node test/liveness-test.mjs && node test/cwds-test.mjs",
     "copy-vendor": "node scripts/copy-vendor.mjs",
     "service:install": "bash scripts/install-service.sh",
     "service:status": "systemctl status pi-web",
-    "service:logs": "journalctl -u pi-web -f"
+    "service:logs": "journalctl -u pi-web -f",
+    "test:ui": "node test/ui-switch-test.mjs && node test/ui-dirs-test.mjs",
+    "test:all": "npm test && npm run test:ui"
   },
   "engines": {
     "node": ">=22.19.0"
@@ -25,5 +28,8 @@
     "@xterm/xterm": "^6.0.0",
     "node-pty": "^1.1.0",
     "ws": "^8.22.1"
+  },
+  "devDependencies": {
+    "jsdom": "^27.4.0"
   }
 }
