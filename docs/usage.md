@@ -70,6 +70,11 @@ curl -s "localhost:8787/api/fs/dirs?path=~/&limit=50"  # 只列子目录（输�
   - 参数文本由 `argsText()` 统一格式化：主参数（command/path/file_path/pattern/query/url/prompt）在第一行，短标量跟在后面（`offset=120 limit=40`），长文本/数组/对象各自成块——`content（1.2k 字）:`、`edits（2 处）:` + `── 1 ──` + `旧:`/`新:`（代码原样贴、不缩进），`allowMultiple` 显示为「全部替换」；`fmtItem()` 以外的退到缩进 JSON。极端大的参数由 `capText()` 截到 8000 字并标注总长。
   - 流式工具调用 `toolcall_start` 时还没有参数，`toolcall_end` 用 `card.setArgs()` 回填参数与复制按钮；输出区始终是 `pre.out`（`!命令` 以前 `querySelector("pre")` 会写到参数里）。
   - 测试：`test/ui-layout-test.mjs` 用 puppeteer（真 Chrome）**量几何**而不是看 DOM：命令行宽/左右边缘、收起高度正好 N 行、展开后 `clientHeight == scrollHeight`、每行能放多少字（宽屏 ≥60、手机 ≥30）、edit 的旧/新原样可见。puppeteer 或 Chrome 起不来则自动跳过。
+- **工具卡片右上角的改动统计**（`argsStats()` / `diffStats()` / `statEl()`）：不用展开就能看到改了多少。
+  - `edit`：跑完后用 pi 存进会话的 **`toolResult.details.diff`**（`{ diff, patch, firstChangedLine }`，行带 `+ 96 ` / `- 96 ` 这种行号前缀）数出**实际 `+A −D`**（绿/红）；历史里也能算，因为 `entryToMessages` 原样保留 `details`。
+  - 还在执行中的 `edit`：`toolcall_end` 时参数已经齐了（pi 不给 write/edit 发 `tool_execution_update`，只有 bash 发），先按参数估算 `+ΣnewText −ΣoldText` 加「N 处」（`.stat.est`，tooltip 写明“按参数估算，跑完以实际 diff 为准”）。
+  - `write`：pi 自己 `details: undefined`，所以只能从参数的 `content` 算——显示「N 行」（title 带字节数）。
+  - 统计在摘要行右上角 `.tmeta` 里（参数行仍是主角）；`card.setArgs()` 与 `card.setDetails()` 刷新，`tool_execution_end` 的 `ev.result.details` 一到就把估算值换成实际值（pi 的 `agent-session.js` 会把 `result` 连同 `details` 转发）。测试：`test/ui-stats-test.mjs`。
 - 扩展交互：扩展发起的 `select / confirm / input / editor` 渲染成网页弹窗；`notify / setStatus / setWidget / setTitle / set_editor_text` 显示在状态条或输入框。
 
 ## 文件

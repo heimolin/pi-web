@@ -401,6 +401,11 @@ details[open] > .thinking { border-left-width: 3px; }
 .toolcard > summary:hover { background: var(--panel-3); }
 .toolcard .toolname { font-weight: 700; color: var(--text); grid-area: name; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toolcard > summary .tmeta { grid-area: meta; justify-self: end; display: inline-flex; gap: 6px; align-items: center; }
+/* 改动统计：执行中就显示（按参数估算），跑完用 pi 的 diff 换成实际 +A −D */
+.toolcard > summary .stat { display: inline-flex; gap: 5px; align-items: center; font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
+.toolcard > summary .stat .add { color: var(--ok); }
+.toolcard > summary .stat .del { color: var(--danger); }
+.toolcard > summary .stat.est { opacity: .8; }
 /* 命令/参数：收起时折 --cmd-lines 行，展开后同一段直接铺开（不另起一块、不重复） */
 .toolcard .args {
   grid-area: args; min-width: 0;

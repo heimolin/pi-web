@@ -1718,6 +1718,42 @@ function argsCopyEl(fullText, isCommand) {
   }, "复制" + what);
 }
 
+/* 改动统计：edit 跑完后拿 pi 给的 details.diff 数实际行数（权威）；
+   执行中（参数在 toolcall_end 时就齐了）先从参数估算，write 只能这么算（pi 自不给 diff）。
+   pi 的 diff 行是 `+ 96   内容` / `- 96   内容` 这种带行号前缀的。 */
+function diffStats(diff) {
+  if (!diff || typeof diff !== "string") return null;
+  let add = 0, del = 0;
+  for (const line of diff.split("\n")) {
+    if (/^\+\s*\d/.test(line)) add++;
+    else if (/^-\s*\d/.test(line)) del++;
+  }
+  return add || del ? { add, del } : null;
+}
+const lineCount = (s) => (typeof s === "string" && s ? s.split("\n").length : 0);
+function argsStats(name, a) {
+  if (!a || typeof a !== "object") return null;
+  if (Array.isArray(a.edits)) {
+    let add = 0, del = 0;
+    for (const e of a.edits) { add += lineCount(e?.newText); del += lineCount(e?.oldText); }
+    return { add, del, est: true, note: `${a.edits.length} 处` };
+  }
+  if (typeof a.content === "string" && a.content) return { lines: lineCount(a.content), bytes: a.content.length };
+  return null;
+}
+function statEl(st) {
+  if (!st) return null;
+  if (st.lines != null) return h("span.stat", { title: `写入 ${st.lines} 行 / ${st.bytes} 字节` }, `${st.lines} 行`);
+  const kids = [];
+  if (st.add) kids.push(h("span.add", {}, `+${st.add}`));
+  if (st.del) kids.push(h("span.del", {}, `\u2212${st.del}`));
+  if (st.note) kids.push(h("span.note", {}, st.note));
+  if (!kids.length) return null;
+  return h(`span.stat${st.est ? ".est" : ""}`, {
+    title: st.est ? `按参数估算（跑完以实际 diff 为准）：新增 ${st.add} 行、替换掉 ${st.del} 行` : `实际改动：新增 ${st.add} 行、删除 ${st.del} 行`,
+  }, ...kids);
+}
+
 function toolCardEl(name, args, toolCallId, ts) {
   const isCmd = !!fullCommandOf(args);
   // 顶行：名字 + 徒章/时间（靠右）；参数自己一行，从最左铺到最右
@@ -1734,6 +1770,14 @@ function toolCardEl(name, args, toolCallId, ts) {
     if (copyBtn) meta.insertBefore(copyBtn, badge);
   };
   setCopy(argsEl.textContent, isCmd);
+  // 统计徽章：执行中就能看见“写了多少行 / 改了几处”，跑完用 diff 校准成实际 +A −D
+  let statNow = null;
+  const setStat = (st) => {
+    if (statNow) statNow.remove();
+    statNow = statEl(st);
+    if (statNow) meta.insertBefore(statNow, meta.firstChild);
+  };
+  setStat(argsStats(name, args));
   const card = h("details.toolcard", { "data-toolcall": toolCallId || "" },
     h("summary", {}, h("span.toolname", {}, name || "tool"), argsEl, meta),
     pre,
@@ -1743,6 +1787,12 @@ function toolCardEl(name, args, toolCallId, ts) {
   card.setArgs = (a) => {
     argsEl.textContent = capText(argsText(a));
     setCopy(argsEl.textContent, fullCommandOf(a));
+    setStat(argsStats(name, a));
+  };
+  // 工具结果里的 details（edit 带 diff）一到就把估算值换成实际行数
+  card.setDetails = (d) => {
+    const s = diffStats(d && typeof d === "object" ? d.diff : d);
+    if (s) setStat(s);
   };
   // 展开后要在参数区里选文本 / 滚动（几万字时它有内部滚动条）：
   // 这一区域内的 click 不收起卡片，想收起点名字那行就行
@@ -1817,11 +1867,13 @@ function renderMessage(m) {
       const card = $(`[data-toolcall="${m.toolCallId}"]`);
       if (card?.update) {
         card.update((m.isError ? "错误: " : "") + (text || (imgs.length ? "（图片结果）" : "")), m.isError ? "err" : "ok");
+        card.setDetails?.(m.details);
         card.setImages?.(imgs);
         card.setTs?.(ts);
       } else {
         const card2 = toolCardEl(m.toolName || "result", null, m.toolCallId, ts);
         card2.update((m.isError ? "错误: " : "") + (text || (imgs.length ? "（图片结果）" : "")), m.isError ? "err" : "ok");
+        card2.setDetails?.(m.details);
         card2.setImages?.(imgs);
         card2.open = m.isError;
         wrap.append(card2);
@@ -2104,6 +2156,7 @@ function onPiEvent(ev) {
       const text = textOf(blocks);
       if (card?.update) {
         card.update(text || (imgs.length ? "（图片结果）" : ""), ev.isError ? "err" : "ok");
+        card.setDetails?.(ev.result?.details);
         card.setImages?.(imgs);
         card.setTs?.(Date.now());
       }
