@@ -75,6 +75,7 @@ curl -s "localhost:8787/api/fs/dirs?path=~/&limit=50"  # 只列子目录（输�
   - 还在执行中的 `edit`：`toolcall_end` 时参数已经齐了（pi 不给 write/edit 发 `tool_execution_update`，只有 bash 发），先按参数估算 `+ΣnewText −ΣoldText` 加「N 处」（`.stat.est`，tooltip 写明“按参数估算，跑完以实际 diff 为准”）。
   - `write`：pi 自己 `details: undefined`，所以只能从参数的 `content` 算——显示「N 行」（title 带字节数）。
   - 统计在摘要行右上角 `.tmeta` 里（参数行仍是主角）；`card.setArgs()` 与 `card.setDetails()` 刷新，`tool_execution_end` 的 `ev.result.details` 一到就把估算值换成实际值（pi 的 `agent-session.js` 会把 `result` 连同 `details` 转发）。测试：`test/ui-stats-test.mjs`。
+  - **参数还在流的时候就有东西看**：pi 用 `toolcall_delta` 逐段推工具参数（`delta` = 参数的部分 JSON，见 provider chunk 里的 `ToolCallArgumentsStream`），以前客户端对它是 `break`，所以 `write` 这种“执行只几毫秒”的工具整个过程看上去什么都没有。现在 `partialArgs()` 从未闭合的 JSON 里抠出已收到的字段（`path`、正在写的 `content` / `newText`，取**最后一处**即当前正在流的块；`matchAll` 要带 `g`，没 `g` 的 `exec` 循环不会前进——这就是当时挂住的原因），120ms 节流刷新到参数区，统计带 `≈`（如 `≈142 行`、`≈+2 −1 · 2 处`），输出区显示「正在接收参数…」。`argsText()` 会跳过 `_` 开头的内部标记（如 `_editsSeen`）。
 - 扩展交互：扩展发起的 `select / confirm / input / editor` 渲染成网页弹窗；`notify / setStatus / setWidget / setTitle / set_editor_text` 显示在状态条或输入框。
 
 ## 文件

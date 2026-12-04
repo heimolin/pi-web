@@ -10,6 +10,7 @@ try {
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import assert from "node:assert/strict";
+let window;
 
 const PORT = 8970 + (process.pid % 60);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -58,7 +59,7 @@ try {
   console.log("✓ 历史里保留了 edit 的 details.diff");
 
   const dom = await JSDOM.fromURL(BASE + "/", { runScripts: "outside-only" });
-  const { window } = dom;
+  ({ window } = dom);
   const doc = window.document;
   window.Terminal = class { open() {} write() {} onData() {} onResize() {} dispose() {} loadAddon() {} };
   window.FitAddon = { FitAddon: class { fit() {} observe() {} dispose() {} } };
@@ -101,12 +102,77 @@ try {
   assert.match(w1.querySelector(".args").textContent, /content（\d+ 字）:/);
   console.log("✓ 参数行照旧完整（路径 + content 全文），统计只是右上角徽章");
 
-  // 不关 window：关之后还在跑的异步任务（如 loadSessions）会拿着已销毁的 document 报错
+
+  // ---- 流式阶段：pi 用 toolcall_delta 一段段推参数，边流就要边有信息 ----
+  // 只取 app.js 里那几个纯函数（不执行 app.js 的顶层初始化，免得第二份 websocket/定时器把测试挂住）
+  const probe = await (await fetch(BASE + "/app.js")).text();
+  const from = probe.indexOf("/* 展开前要折起来的文本");
+  const to = probe.indexOf("function renderMessage(");
+  assert.ok(from > 0 && to > from, "app.js 里要能切出参数统计这一段（改了注释或顺序就同步这里）");
+  const body = probe.slice(from, to) + "\n;return { partialArgs, toolCardEl, argsText };";
+  // h() / fmtStamp() 的等价实现（toolCardEl 需要它们）
+  const hStub = (tag, attrs, ...kids) => {
+    const [name, ...cls] = String(tag).split(".");
+    const el = doc.createElement(name || "div");
+    for (const c of cls) el.classList.add(c);
+    if (attrs && !(attrs instanceof window.Node) && typeof attrs === "object") {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (typeof v === "function") el.addEventListener(k.replace(/^on/, ""), v);
+        else if (k === "html") el.innerHTML = v;
+        else if (v != null) el.setAttribute(k, String(v));
+      }
+    } else if (attrs != null) kids.unshift(attrs);
+    for (const kid of kids.flat(Infinity)) {
+      if (kid == null || kid === false) continue;
+      el.append(kid instanceof window.Node ? kid : doc.createTextNode(String(kid)));
+    }
+    return el;
+  };
+  const { partialArgs: pArgs, toolCardEl: mkCard } =
+    new Function("h", "fmtStamp", "copyText", "toast", "window", body)(hStub, (t) => (t ? new Date(t).toISOString() : ""), async () => true, () => {}, window);
+  assert.ok(pArgs && mkCard, "app.js 里的 partialArgs / toolCardEl 要能取到");
+
+  // 一段写了一半的 write 参数（JSON 还没闭合）
+  const frag = '{"path": "/root/pi-web/public/ap' +
+    '"content": "line one\nline two\nline three\n还写到一半的第四';
+  const got = pArgs(frag);
+  assert.equal(got.path, "/root/pi-web/public/ap");
+  assert.match(got.content || "", /line one/);
+  assert.match(got.content || "", /第四$/);
+  console.log(`✓ partialArgs：JSON 没闭合也能抠出 path(${got.path}) 和已收到的 content（${(got.content || "").split("\n").length} 行）`);
+
+  // 卡片在流式阶段就该显示内容片段 + ≈ 行数
+  const card = mkCard("write", null, "stream1", Date.now());
+  card.setArgs(pArgs(frag), { partial: true });
+  const st = card.querySelector(".stat");
+  assert.ok(st && card.querySelector(".stat.est"), "流式中要有估算统计");
+  assert.match(st.textContent, /^≈\d+ 行$/);
+  assert.match(card.querySelector(".args").textContent, /line one/);
+  assert.match(card.querySelector(".args").textContent, /content（\d+ 字）:/);
+  assert.match(st.title, /已收到（还在流）/);
+  console.log(`✓ write 流式中：参数区已贴出收到的内容片段，统计显示「${st.textContent.trim()}」`);
+
+  // edit 流式中：凑出当前这一块 + 已见处数
+  const efrag = '{"path": "/x/y.js", "edits": [{"oldText": "aaa", "newText": "1\n2\n3"}, {"oldText": "bbb", "newText": "9\n8';
+  const ea = pArgs(efrag);
+  assert.ok(Array.isArray(ea.edits) && ea._editsSeen === 2, `edit 流式中凑出 edits 并数到 2 处（实得 ${ea._editsSeen}）`);
+  const card2 = mkCard("edit", null, "stream2", Date.now());
+  card2.setArgs(ea, { partial: true });
+  assert.match(card2.querySelector(".stat").textContent, /≈\+2/);   // 只流到 "9\n8" 两处，就该算 2 行
+  assert.match(card2.querySelector(".stat").textContent, /2 处/);
+  assert.match(card2.querySelector(".args").textContent, /── 1 ──\n旧:\nbbb\n新:\n9/);
+  assert.doesNotMatch(card2.querySelector(".args").textContent, /_editsSeen/, "内部标记不该漏进参数区");
+  console.log(`✓ edit 流式中：显示「${card2.querySelector(".stat").textContent.trim()}」并贴出正在写的 newText`);
+
   console.log("\n全部通过");
 } catch (e) {
   console.error("✗ 失败:", e.message);
   process.exitCode = 1;
 } finally {
+  // jsdom 里 app.js 的 startClock 等定时器会让进程挂住；post-close 的异步任务也会报 document 已销毁
+  process.on("unhandledRejection", () => {});
+  window?.close?.();
   srv.kill("SIGTERM");
-  setTimeout(() => process.exit(process.exitCode || 0), 300).unref();
+  await sleep(150);
+  process.exit(process.exitCode || 0);
 }

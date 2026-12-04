@@ -1667,7 +1667,7 @@ function argsText(a) {
   const short = [];
   const blocks = [];
   for (const k of Object.keys(a)) {
-    if (k === mainKey || a[k] == null) continue;
+    if (k === mainKey || a[k] == null || k.startsWith("_")) continue;   // _xxx 是内部标记，别渲染进参数区
     const v = a[k];
     if (typeof v === "number" || typeof v === "boolean") short.push(`${k}=${v}`);
     else if (typeof v === "string") {
@@ -1731,27 +1731,64 @@ function diffStats(diff) {
   return add || del ? { add, del } : null;
 }
 const lineCount = (s) => (typeof s === "string" && s ? s.split("\n").length : 0);
-function argsStats(name, a) {
+function argsStats(name, a, opt = {}) {
   if (!a || typeof a !== "object") return null;
   if (Array.isArray(a.edits)) {
     let add = 0, del = 0;
     for (const e of a.edits) { add += lineCount(e?.newText); del += lineCount(e?.oldText); }
-    return { add, del, est: true, note: `${a.edits.length} 处` };
+    const n = a._editsSeen || a.edits.length;
+    return { add, del, est: !opt.partial, approx: !!opt.partial, note: `${n} 处` };
   }
-  if (typeof a.content === "string" && a.content) return { lines: lineCount(a.content), bytes: a.content.length };
+  if (typeof a.content === "string" && a.content) return { lines: lineCount(a.content), bytes: a.content.length, approx: !!opt.partial };
   return null;
 }
 function statEl(st) {
   if (!st) return null;
-  if (st.lines != null) return h("span.stat", { title: `写入 ${st.lines} 行 / ${st.bytes} 字节` }, `${st.lines} 行`);
+  const p = st.approx ? "≈" : "";
+  if (st.lines != null) {
+    return h(`span.stat${st.approx ? ".est" : ""}`,
+      { title: `${st.approx ? "已收到（还在流）" : "写入"} ${st.lines} 行 / ${st.bytes} 字节` }, `${p}${st.lines} 行`);
+  }
   const kids = [];
-  if (st.add) kids.push(h("span.add", {}, `+${st.add}`));
-  if (st.del) kids.push(h("span.del", {}, `\u2212${st.del}`));
+  if (st.add) kids.push(h("span.add", {}, `${p}+${st.add}`));
+  if (st.del) kids.push(h("span.del", {}, `${p}\u2212${st.del}`));
   if (st.note) kids.push(h("span.note", {}, st.note));
   if (!kids.length) return null;
-  return h(`span.stat${st.est ? ".est" : ""}`, {
-    title: st.est ? `按参数估算（跑完以实际 diff 为准）：新增 ${st.add} 行、替换掉 ${st.del} 行` : `实际改动：新增 ${st.add} 行、删除 ${st.del} 行`,
+  return h(`span.stat${st.est || st.approx ? ".est" : ""}`, {
+    title: st.approx ? `参数还在传输，这是已收到的部分：新增 ${st.add} 行、替换掉 ${st.del} 行`
+      : st.est ? `按参数估算（跑完以实际 diff 为准）：新增 ${st.add} 行、替换掉 ${st.del} 行`
+      : `实际改动：新增 ${st.add} 行、删除 ${st.del} 行`,
   }, ...kids);
+}
+
+/* 参数还在流式传输中时，先把能认的字段扣出来（JSON 还不完整）。
+   pi 用 toolcall_delta 逐段推参数，不等它流完就能给用户看“正在写哪个文件、已经写了多少”。 */
+const unquotePartial = (s) => {
+  const t = s.replace(/\\$/, "");                 // 末尾半个转义序列，丢掉再试
+  try { return JSON.parse(`"${t}"`); } catch { return t; }
+};
+function partialArgs(raw) {
+  const s = String(raw || "");
+  try { return JSON.parse(s); } catch { /* 还不完整，往下抽 */ }
+  const a = {};
+  // 取最后一处：那正是正在流的那一块（matchAll 需要 g 标志，没 g 的 exec 循环不会前进）
+  const lastMatch = (src, flags) => { let out = null; for (const m of s.matchAll(new RegExp(src, flags))) out = m; return out; };
+  for (const k of ["path", "file_path", "command", "pattern", "query", "url", "prompt", "content", "oldText", "newText"]) {
+    const m = lastMatch(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`, "g");
+    if (m) a[k] = unquotePartial(m[1]);
+    else {
+      const n = lastMatch(`"${k}"\\s*:\\s*(-?\\d+(?:\\.\\d+)?|true|false|null)`, "g");
+      if (n) a[k] = n[1] === "true" ? true : n[1] === "false" ? false : n[1] === "null" ? null : Number(n[1]);
+    }
+  }
+  // edit：edits[] 没闭合前把当前这一块凑成一个，顺带数已经出现了几处
+  const seen = (s.match(/"oldText"\s*:/g) || []).length;
+  if (/"edits"\s*:/.test(s) && (a.oldText != null || a.newText != null)) {
+    a.edits = [{ oldText: a.oldText || "", newText: a.newText || "" }];
+    delete a.oldText; delete a.newText;
+    if (seen > 1) a._editsSeen = seen;
+  }
+  return a;
 }
 
 function toolCardEl(name, args, toolCallId, ts) {
@@ -1784,10 +1821,10 @@ function toolCardEl(name, args, toolCallId, ts) {
     imgs,
   );
   // 流式工具调用在 start 时还没有参数，end 时回填：参数得马上能看到
-  card.setArgs = (a) => {
+  card.setArgs = (a, opt = {}) => {
     argsEl.textContent = capText(argsText(a));
     setCopy(argsEl.textContent, fullCommandOf(a));
-    setStat(argsStats(name, a));
+    setStat(argsStats(name, a, opt));
   };
   // 工具结果里的 details（edit 带 diff）一到就把估算值换成实际行数
   card.setDetails = (d) => {
@@ -2093,13 +2130,27 @@ function liveUpdate(ev) {
     case "toolcall_start": {
       const card = toolCardEl(ev.toolName || "tool", null, ev.id, Date.now());
       live.body.append(card);
-      live.blocks.set(i, { kind: "tool", el: card, card, id: ev.id });
+      live.blocks.set(i, { kind: "tool", el: card, card, id: ev.id, raw: "", paintAt: null });
       break;
     }
-    case "toolcall_delta": break;
+    case "toolcall_delta": {
+      // 参数是一段一段流过来的：边流边显示（文件路径、已收到的 content/newText、行数计数），
+      // 不然 write 这种“执行只几毫秒”的工具整个过程看上去什么都没有。
+      const bb = live.blocks.get(i);
+      if (!bb?.card) break;
+      bb.raw += ev.delta || "";
+      if (bb.paintAt) break;
+      bb.paintAt = setTimeout(() => {
+        bb.paintAt = null;
+        bb.card.setArgs?.(partialArgs(bb.raw), { partial: true });
+        bb.card.update("正在接收参数…", "run");
+      }, 120);
+      break;
+    }
     case "toolcall_end": {
       const bb = live.blocks.get(i);
       if (bb?.card) {
+        if (bb.paintAt) { clearTimeout(bb.paintAt); bb.paintAt = null; }
         bb.card.setArgs?.(ev.toolCall?.arguments);
         // 参数已进摘要行/命令块，输出区就只说状态，不再把参数 JSON 贴一遍
         bb.card.update("运行中…", "run");
