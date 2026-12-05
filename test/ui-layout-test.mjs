@@ -51,7 +51,9 @@ try {
     JSON.stringify({ type: "session", version: 3, id: sid, timestamp: t(0), cwd: WS }),
     JSON.stringify({ type: "model_change", id: "mc1", parentId: null, timestamp: t(1), provider: "local", modelId: "Qwen4-35B-A3B-UD-Q4_K_XL" }),
     JSON.stringify({ type: "message", id: "u1", parentId: "mc1", timestamp: t(1), message: { role: "user", content: [{ type: "text", text: "跑一下" }], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } } }),
-    JSON.stringify({ type: "message", id: "a1", parentId: "u1", timestamp: t(2), message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [{ type: "toolCall", id: "call1", name: "bash", arguments: { command: CMD } }], usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse" } }),
+    JSON.stringify({ type: "message", id: "a1", parentId: "u1", timestamp: t(2), message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [
+      { type: "thinking", thinking: Array.from({ length: 80 }, (_, i) => `第 ${i + 1} 行思考：这里值得展开看很久，内容长到把会话撑出滚动条。`).join("\n") },
+      { type: "toolCall", id: "call1", name: "bash", arguments: { command: CMD } } ], usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse" } }),
     JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: t(3), message: { role: "toolResult", toolCallId: "call1", toolName: "bash", content: [{ type: "text", text: "输出 1\n输出 2" }], isError: false } }),
     JSON.stringify({ type: "message", id: "a2", parentId: "r1", timestamp: t(4), message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [{ type: "toolCall", id: "call2", name: "edit", arguments: { path: "/root/pi-web/src/pi/manager.js", edits: [
       { oldText: "if (idleMs > this.cfg.idleShutdownMs) {\n  this.close(s.meta.id);\n}", newText: "const live = this.liveWorkFor(s);\nif (live) return;\nif (idleMs > this.cfg.idleShutdownMs) {\n  this.close(s.meta.id);\n}" },
@@ -145,6 +147,7 @@ try {
   const mb = await browser.newPage();
   await mb.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true });
   await openSession(mb);
+  ok((await mb.evaluate(() => window.__S?.follow)) === true, "打开会话默认自动跟随（最新一条）");
   m = await measure(mb);
   ok(m.clamp === "3", `手机收起：命令折 3 行（实际 ${m.clamp}）`);
   ok(m.args.w >= 260, `手机：命令行宽 ${m.args.w}px（卡片宽 ${m.card.w}px，占 ${(100 * m.args.w / m.card.w).toFixed(0)}%）`);
@@ -156,6 +159,45 @@ try {
   const m2 = await measure(mb);
   ok(m2.args.h >= m2.scrollH - 1, `手机展开后全铺开（${m2.args.h}px）`);
   ok(m2.copy && m2.copy.w > 20, `手机展开时「复制」在右上角可见（${m2.copy.w}px）`);
+
+  // 思考块：默认展开；点 summary 切换会“全类跟随”（setBlockPref + localStorage）
+  const think = () => mb.evaluate(() => {
+    const d = document.querySelector('#transcript details[data-btype="thinking"]');
+    return d ? { open: d.open } : null;
+  });
+  ok((await think())?.open, "思考块默认展开");
+  await mb.click('#transcript details[data-btype="thinking"] summary');
+  await sleep(200);
+  ok(!(await think())?.open, "点思考块 summary：整类收起（同类型块保持同一设置）");
+  await mb.click('#transcript details[data-btype="thinking"] summary');
+  await sleep(200);
+  ok((await think())?.open, "再点一下：整类展开");
+
+  // 跟随：轻轻上翻脱离，滚回最底恢复
+  // （前面点 summary 时 puppeteer 会把页面滚到顶部，此刻已不跟随）
+  const follow = () => mb.evaluate(() => window.__S?.follow);
+  await mb.evaluate(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollHeight; });
+  await sleep(250);
+  ok((await follow()) === true, "滚回最底部恢复自动跟随");
+  await mb.evaluate(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollTop - 60; });
+  await sleep(250);
+  ok((await follow()) === false, "轻轻上翻 60px 就脱离跟随，不会被流式内容吸附回去");
+  await mb.evaluate(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollHeight; });
+  await sleep(250);
+  ok((await follow()) === true, "再滚回最底部又恢复跟随");
+
+  // 长块起始位置滚出屏幕后：会话区左上方出现固定“收起”按钮，点它收起
+  await mb.evaluate(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollHeight; });
+  await sleep(300);
+  const float1 = await mb.evaluate(() => {
+    const b = document.querySelector("#collapseFloat");
+    return { hidden: b.classList.contains("hidden"), text: b.textContent.trim(), top: b.style.top };
+  });
+  ok(!float1.hidden, `起始位置滚出屏幕后出现浮动收起按钮（${float1.text}，top=${float1.top}）`);
+  await mb.click("#collapseFloat");
+  await sleep(200);
+  ok(!(await think())?.open, "点浮动按钮收起起始位置在屏幕上方的展开块");
+
 
   // 统计卡片：点胶囊后要真的可见（以前卡片在顶栏里，被顶栏 overflow-x 裁掉——箭头转了却看不见）
   // 统计是异步加载的，先等胶囊有内容再点，否则点了只是弹 toast

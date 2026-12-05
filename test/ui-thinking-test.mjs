@@ -101,6 +101,19 @@ try {
   assert.deepEqual(opts(), ["off", "low"], "切到模型 A 显示 A 的档位");
   console.log("✓ 切换模型，下拉跟着显示各自配置的档位");
 
+  // 「+ 加工作区」弹窗的输入框也接目录下拉（可以选子目录，不用手打全路径）
+  const chip = doc.querySelector("#wsChips .chip.add");
+  assert.ok(chip, "筛选条上应有「+ 加工作区」芯片");
+  chip.click();
+  await sleep(300);
+  const inp = doc.querySelector("#mIn");
+  assert.ok(inp, "弹窗应打开");
+  assert.ok(inp.__dsAttached, "加工作区弹窗的输入框接上了目录下拉（attachDirSuggest）");
+  assert.ok(doc.querySelector(".path-suggest-wrap"), "下拉容器（.path-suggest-wrap）已包上输入框");
+  console.log("✓ 「+ 加工作区」弹窗输入框带目录下拉，不再只能手打");
+  [...doc.querySelectorAll("#modal .btn")].find((b) => b.textContent === "取消")?.click();
+  await sleep(100);
+
   console.log("\n全部通过");
 } catch (e) {
   console.error("✗ 失败:", e.message);

@@ -227,9 +227,9 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-function ask(title, { placeholder = "", value = "", multiline = false } = {}) {
+function ask(title, { placeholder = "", value = "", multiline = false, suggest = false } = {}) {
   const body = multiline ? h("textarea", { rows: 8, id: "mIn", placeholder }, value) : h("input", { id: "mIn", placeholder, value });
-  return openModal({
+  const shown = openModal({
     title,
     body: h("div", {}, body),
     actions: [
@@ -237,6 +237,9 @@ function ask(title, { placeholder = "", value = "", multiline = false } = {}) {
       { label: "确定", primary: true, onClick: () => closeModal($("#mIn").value) },
     ],
   });
+  // 路径类输入接上目录下拉（可以选子目录，不用手打全路径）
+  if (suggest && !multiline) attachDirSuggest($("#mIn"));
+  return shown;
 }
 
 /* ---------------- state ---------------- */
@@ -259,6 +262,9 @@ const S = {
   hiddenWs: (() => {
     try { return JSON.parse(localStorage.getItem("piweb.hiddenWs") || "[]"); } catch { return []; }
   })(),           // 从顶栏筛选条里隐藏的配置工作区
+  blockPref: (() => {
+    try { return JSON.parse(localStorage.getItem("piweb.blockPref") || "{}"); } catch { return {}; }
+  })(),           // 同类型块（thinking / toolcard）的展开偏好：切换一个就全类跟随
   fsRoot: null,
   roots: null,
   selMode: false,
@@ -645,7 +651,7 @@ function renderWsChips() {
 
 // 筛选条上的「+ 加工作区」：输个目录就加，不用去改配置、也不用先碰壁
 async function addWorkspacePrompt() {
-  const p = await ask("添加工作区目录（支持 ~）", { placeholder: "/path/to/目录", value: S.current?.cwd || S.cwdPref || "" });
+  const p = await ask("添加工作区目录（支持 ~，可从下拉选子目录）", { placeholder: "/path/to/目录", value: S.current?.cwd || S.cwdPref || "", suggest: true });
   if (p === null || !String(p).trim()) return;
   if (await addWorkspaceFlow(String(p).trim(), "要加入工作区的目录")) {
     await refreshWorkspaces();
@@ -1559,6 +1565,36 @@ function refreshStats() {
   _statsTimer = setTimeout(() => { _statsTimer = null; fire(); }, 1000 - (now - _statsAt));
 }
 
+/* 同类型块的展开偏好：切换一个块的 summary 就全类（含以后新渲染的）跟随。
+   null/缺失 = 用各自默认（thinking 默认展开、toolcard 默认收起）。 */
+function setBlockPref(type, open) {
+  S.blockPref[type] = open;
+  try { localStorage.setItem("piweb.blockPref", JSON.stringify(S.blockPref)); } catch {}
+  for (const d of $$('#transcript details[data-btype="' + type + '"]')) d.open = open;
+  updateCollapseFloat();
+}
+
+/* 展开块太长时：起始位置滚出屏幕后，在会话区左上方给一个固定的“收起”按钮，
+   不用翻回块顶去点 summary。只收起起始位置在屏幕上方的展开块，不改同类型默认。 */
+let collapseFloatList = [];
+function updateCollapseFloat() {
+  const t = $("#transcript"), btn = $("#collapseFloat");
+  if (!t || !btn) return;
+  const tr = t.getBoundingClientRect();
+  // 按钮贴在会话区左上方：top 按当前面板的 panel-bar 底边算（窄屏会换行，高度不固定）
+  const bar = t.closest(".panel")?.querySelector(".panel-bar");
+  const main = $("#main");
+  if (bar && main) btn.style.top = `${Math.round(bar.getBoundingClientRect().bottom - main.getBoundingClientRect().top + 6)}px`;
+  collapseFloatList = [...t.querySelectorAll("details[data-btype]")].filter((d) => d.open && d.getBoundingClientRect().top < tr.top - 4);
+  btn.classList.toggle("hidden", collapseFloatList.length === 0);
+  if (collapseFloatList.length) btn.textContent = `收起展开的块（${collapseFloatList.length}）`;
+}
+let collapseFloatRaf = 0;
+function scheduleCollapseFloat() {
+  if (collapseFloatRaf) return;
+  collapseFloatRaf = requestAnimationFrame(() => { collapseFloatRaf = 0; updateCollapseFloat(); });
+}
+
 function paintStats(st) {
   const el = $("#ctxInfo");
   if (!st) { el.innerHTML = ""; el.title = ""; return; }
@@ -1652,6 +1688,8 @@ function clearTranscript() {
   $("#transcript").innerHTML = "";
   live = null;
   pinnedTop = 0;    // 切会话时重置位置基准（否则接入瞬间的增量误判成“用户上翻了”）
+  collapseFloatList = [];
+  $("#collapseFloat")?.classList.add("hidden");
   S.older = [];
   S.hist = { source: null, file: null, older: 0, cursor: null, error: null, fileError: null, fetching: false };
 }
@@ -1905,7 +1943,7 @@ function toolCardEl(name, args, toolCallId, ts) {
     if (statNow) meta.insertBefore(statNow, meta.firstChild);
   };
   setStat(argsStats(name, args));
-  const card = h("details.toolcard", { "data-toolcall": toolCallId || "" },
+  const card = h("details.toolcard", { "data-toolcall": toolCallId || "", "data-btype": "toolcard" },
     h("summary", {}, h("span.toolname", {}, name || "tool"), argsEl, meta),
     pre,
     imgs,
@@ -1934,7 +1972,8 @@ function toolCardEl(name, args, toolCallId, ts) {
     pre.textContent = text;
     badge.textContent = kind === "err" ? "错误" : kind === "run" ? "运行中" : "完成";
     badge.className = "badge " + (kind === "err" ? "err" : kind === "ok" ? "ok" : "");
-    if (kind !== "run") card.open = false;
+    // 完成后默认收起；用户设过同类型偏好就听偏好的
+    if (kind !== "run") card.open = S.blockPref.toolcard != null ? S.blockPref.toolcard : false;
   };
   card.setTs = (t) => {
     if (!t) return;
@@ -1975,7 +2014,7 @@ function renderMessage(m) {
       const body = el.querySelector(".body");
       for (const c of m.content || []) {
         if (c.type === "text" && c.text.trim()) body.append(h("div", { html: md(c.text) }));
-        else if (c.type === "thinking") body.append(h("details", { open: "" }, h("summary.muted", {}, "思考过程"), h("div.thinking", {}, c.thinking || "")));
+        else if (c.type === "thinking") body.append(h("details.thinkblock", { "data-btype": "thinking", ...(S.blockPref.thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程"), h("div.thinking", {}, c.thinking || "")));
         else if (c.type === "toolCall") body.append(toolCardEl(c.name, c.arguments, c.id, msgTs(m)));
       }
       if (m.errorMessage) body.append(h("div.error", {}, m.errorMessage));
@@ -2011,7 +2050,7 @@ function renderMessage(m) {
       const ts = msgTs(m);
       const card = toolCardEl("bash", { command: m.command }, "bash-" + (m.timestamp || Date.now()), ts);
       card.update(m.output || "(无输出)", m.exitCode ? "err" : "ok");
-      card.open = true;
+      card.open = S.blockPref.toolcard != null ? S.blockPref.toolcard : true;
       wrap.append(card);
       break;
     }
@@ -2153,6 +2192,7 @@ function prependBatch(t) {
   $("#olderChip")?.remove();
   t.prepend(frag);                                // 整段贴到顶上，内部旧→新不变
   paintOlderChip();
+  scheduleCollapseFloat();
 }
 
 function appendMsg(m) {
@@ -2161,6 +2201,7 @@ function appendMsg(m) {
   if (m && !m.timestamp) m.timestamp = Date.now();   // 事件里没给时间就用本地时间
   for (const el of renderMessage(m)) t.append(el);
   scrollToEnd();
+  scheduleCollapseFloat();
 }
 
 /* ---------------- live streaming ---------------- */
@@ -2465,7 +2506,7 @@ async function sendPrompt(kind) {
     inp.value = "";
     const card = toolCardEl("bash", { command: cmd.command }, bashId, Date.now());
     card.setAttribute("data-bash-id", bashId);
-    card.open = true;
+    card.open = S.blockPref.toolcard != null ? S.blockPref.toolcard : true;
     card.update("", "run");
     const pre = card.querySelector("pre.out");
     card.appendOutput = (d) => { pre.textContent += d; scrollToEnd(); };
@@ -2538,8 +2579,12 @@ function wireComposer() {
   const t = $("#transcript");
   let olderAutoAt = 0;
   t.addEventListener("scroll", () => {
-    setFollow(atBottom());
+    // 只有滚回最底才恢复自动跟随；往上翻哪怕几像素也脱离跟随——
+    // 以前用 80px 容差，轻轻上划一下又被判成“在底部”，流式增量立刻把它吸附回去
+    const dist = t.scrollHeight - t.scrollTop - t.clientHeight;
+    setFollow(dist <= 8);
     pinnedTop = t.scrollTop;      // 以用户现在的位置为下一次贴底的基准
+    scheduleCollapseFloat();
     // 往上翻快见底（顶）了：自动接着加载更早的一页——不点芯片也不会“翻到一半就到底”
     if (S.follow || t.scrollTop > 260) return;
     const now = Date.now();
@@ -2551,6 +2596,29 @@ function wireComposer() {
   t.addEventListener("wheel", (e) => { if (e.deltaY < 0) setFollow(false); }, { passive: true });
   t.addEventListener("keydown", (e) => {
     if (["ArrowUp", "PageUp", "Home"].includes(e.key)) setFollow(false);
+  });
+  // 点块的 summary：记下这个类型的展开/收起偏好，全类（含以后新渲染的）跟随
+  t.addEventListener("click", (e) => {
+    const sum = e.target.closest("summary");
+    if (!sum) return;
+    const d = sum.closest("details[data-btype]");
+    if (!d) return;
+    if (e.target.closest("button")) return;               // 复制等按钮有自己的处理
+    const args = d.querySelector(".args");
+    if (args && args.contains(e.target)) {
+      // 在参数区选文本/滚动：不收起（捕获阶段那个处理器已经 preventDefault 了默认收起）
+      const sel = window.getSelection?.();
+      const selecting = sel && !sel.isCollapsed && sel.anchorNode && args.contains(sel.anchorNode);
+      if (selecting || args.scrollHeight > args.clientHeight + 2) return;
+    }
+    e.preventDefault();                                   // 挡掉“只收这一个”，改成全类跟随
+    setBlockPref(d.dataset.btype, !d.open);
+  });
+  // 浮动的“收起展开的块”：只收起起始位置滚出屏幕上方的展开块
+  $("#collapseFloat")?.addEventListener("click", () => {
+    for (const d of collapseFloatList) d.open = false;
+    collapseFloatList = [];
+    updateCollapseFloat();
   });
   $("#jumpLatest")?.addEventListener("click", () => scrollToEnd(true));
   paintFollowBtn();
@@ -2780,21 +2848,21 @@ function wireFilesPanel() {
   };
   $("#fileRenameBtn").onclick = async () => {
     if (!S.fsCurrentFile) return;
-    const to = await ask("新的完整路径", { value: S.fsCurrentFile.path });
+    const to = await ask("新的完整路径（可从下拉选子目录）", { value: S.fsCurrentFile.path, suggest: true });
     if (!to) return;
     await api("/api/fs/rename", { method: "POST", body: { from: S.fsCurrentFile.path, to } }).catch((e) => toast(e.message, "err"));
     toast("已重命名");
     fsList(dirname(to));
   };
   $("#fileNewBtn").onclick = async () => {
-    const p = await ask("新建文件（完整路径）", { value: `${$("#fsPathLabel").textContent}/new-file.txt` });
+    const p = await ask("新建文件（完整路径，可从下拉选子目录）", { value: `${$("#fsPathLabel").textContent}/new-file.txt`, suggest: true });
     if (!p) return;
     await api("/api/fs/write", { method: "POST", body: { path: p, content: "" } }).catch((e) => toast(e.message, "err"));
     fsList(dirname(p));
     openFile(p);
   };
   $("#fsMkdirBtn").onclick = async () => {
-    const p = await ask("新建目录（完整路径）", { value: `${$("#fsPathLabel").textContent}/new-dir` });
+    const p = await ask("新建目录（完整路径，可从下拉选子目录）", { value: `${$("#fsPathLabel").textContent}/new-dir`, suggest: true });
     if (!p) return;
     await api("/api/fs/mkdir", { method: "POST", body: { path: p } }).catch((e) => toast(e.message, "err"));
     fsList(p);

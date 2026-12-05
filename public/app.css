@@ -217,7 +217,15 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 .topbar::-webkit-scrollbar { display: none; }
 .rail { grid-area: 2 / 1 / 3 / 2; background: var(--panel); border-right: 1px solid var(--border); padding: 8px 6px; display: flex; flex-direction: column; gap: 4px; }
 .sidebar { grid-area: 2 / 2 / 3 / 3; background: var(--panel); border-right: 1px solid var(--border); min-width: 0; display: flex; flex-direction: column; }
-.main { grid-area: 2 / 3 / 3 / 4; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+.main { grid-area: 2 / 3 / 3 / 4; min-width: 0; display: flex; flex-direction: column; background: var(--bg); position: relative; }   /* relative：装浮动的“收起展开的块”按钮 */
+/* 展开块起始位置滚出屏幕后固定在会话区左上方的收起按钮（top 由 JS 按 panel-bar 底边算） */
+.collapse-float {
+  position: absolute; left: 10px; z-index: 40;
+  font: 11.5px/1 var(--mono); color: var(--muted);
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px;
+  padding: 5px 11px; box-shadow: var(--shadow-1); cursor: pointer;
+}
+.collapse-float:hover { color: var(--text); border-color: var(--accent); }
 
 .brand { display: inline-flex; align-items: center; gap: 0; font-weight: 700; font-family: var(--mono); letter-spacing: -.02em; flex: none; white-space: nowrap; }
 .brand::before { margin-right: 8px; }
