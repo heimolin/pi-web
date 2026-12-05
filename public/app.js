@@ -1521,11 +1521,25 @@ function fillModelSelect(active) {
   if (active) sel.value = `${active.provider}/${active.id}`;
 }
 
+// 当前模型的 thinkingLevelMap（get_available_models 里带）。用来把思考档位过滤成“用户真正配了的”。
+function currentThinkingMap() {
+  const cur = S.current?.model;   // "provider/id"
+  if (!cur || !S.models?.length) return null;
+  const [p, ...rest] = String(cur).split("/");
+  const m = S.models.find((x) => x.provider === p && x.id === rest.join("/"));
+  return m?.thinkingLevelMap ?? null;
+}
+
 function fillThinkingSelect(level) {
   const sel = $("#thinkingSelect");
   if (!S.levels.length) return;
+  // pi 默认会把没配的档位（如 high）也塞进来；这里只显示用户在 thinkingLevelMap 里真正配了（非 null）的。
+  // 没配 map 的模型（或拿不到）就照 pi 给的来，不误伤。
+  const map = currentThinkingMap();
+  const levels = map ? S.levels.filter((l) => map[l] != null) : S.levels;
+  const list = levels.length ? levels : (map ? S.levels.filter((l) => l === "off") : S.levels);
   sel.innerHTML = "";
-  for (const l of S.levels || ["off"]) sel.append(h("option", { value: l }, l === "off" ? "思考 off" : "思考 " + l));
+  for (const l of list) sel.append(h("option", { value: l }, l === "off" ? "思考 off" : "思考 " + l));
   if (level) sel.value = level;
 }
 
@@ -3152,3 +3166,7 @@ async function boot() {
 }
 
 boot().catch((e) => { console.error(e); toast("启动失败: " + e.message, "err"); });
+
+// 给界面测试用：把状态和几个纯函数暴露出来（和 __piEvents 一个路数，不影响使用）
+window.__S = S;
+window.__t = { ...(window.__t || {}), fillThinkingSelect, currentThinkingMap, paintStats, wireCtxInfo, partialArgs, toolCardEl, argsText, argsStats };
