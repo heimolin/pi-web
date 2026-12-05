@@ -40,7 +40,9 @@ function serveStatic(req, res, url) {
     }
     return send(res, 404, { error: "not found" });
   }
-  res.writeHead(200, { "Content-Type": guessMime(file), "Cache-Control": "no-cache" });
+  // 内部工具：改完就希望立刻生效，直接 no-store 永不缓存（no-cache 仍可能被浏览器拿旧副本糊弄）。
+  // 文件都很小（app.js ~130KB），每次现取不心疼；ETag/Last-Modified 也不发，免得 304 又命中旧缓存。
+  res.writeHead(200, { "Content-Type": guessMime(file), "Cache-Control": "no-store" });
   fs.createReadStream(file).pipe(res);
 }
 
