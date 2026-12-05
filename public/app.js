@@ -1578,22 +1578,7 @@ function paintStats(st) {
 全会话 tokens：in ${t.input} / out ${t.output} / cacheRead ${t.cacheRead} / 合计 ${t.total}
 费用：$${st.cost}
 消息 ${st.totalMessages} 条 · 工具调用 ${st.toolCalls} 次
-点一下可以把这些数字钉在顶栏上`;
-
-  // 手机端常驻统计行：不用点任何东西，直接把全部数字摆出来（电脑端这条是隐藏的）
-  const bar = $("#ctxBar");
-  if (bar) {
-    bar.innerHTML = "";
-    const cell = (k, v, cls) => { if (v != null) bar.append(h("span.ctxb", {}, h("b", { class: cls || "" }, k), h("i", {}, v))); };
-    cell("上下文", pct != null ? `${pct}%` : null, "pct");
-    cell("窗口", cu.tokens != null ? `${fmtNum(cu.tokens)}/${fmtNum(cu.contextWindow)}` : null);
-    cell("输入", t.input != null ? fmtNum(t.input) : null);
-    cell("输出", t.output != null ? fmtNum(t.output) : null);
-    cell("缓存读", t.cacheRead != null ? fmtNum(t.cacheRead) : null);
-    cell("合计", t.total != null ? fmtNum(t.total) : null);
-    cell("费用", `$${(st.cost || 0).toFixed(3)}`, "cost");
-    cell("消息", st.totalMessages != null ? `${st.totalMessages}条/${st.toolCalls}次` : null);
-  }
+点一下可以看全部数字`;
 }
 
 // 手机上没有悬停：点统计胶囊把完整数字展开成一张卡片（再点收起）

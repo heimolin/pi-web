@@ -254,8 +254,6 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
   background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 5px 10px;
 }
 .ctx:empty { display: none; }
-/* 手机端常驻统计行：默认隐藏，≤480px 时占满顶栏一行直接显示全部数字（见下面的媒体查询） */
-.ctxbar { display: none; }
 .ctx.clickable { cursor: pointer; }
 .ctx.clickable:hover { color: var(--text); border-color: var(--accent); }
 /* 小箭头：提示“可点开看全部数字”，展开时转成朝上。用 ::after 而不是真元素，
@@ -757,18 +755,10 @@ table.t tbody tr:hover td { background: var(--panel-2); }
 .sw-note { color: var(--muted); font-size: 12px; }
 @media (max-width: 480px) {
   #switchSessionBtn { display: inline-flex; }   /* 会话名在窄屏隐藏了，换会话的入口要留下 */
-  .ctx { display: none; }                       /* 胶囊换成下面那条常驻统计行，不用点 */
-  .ctxbar {
-    display: flex; flex: 1 1 100%; order: 11;   /* 占满顶栏一行（顶栏在 480 下已 flex-wrap） */
-    flex-wrap: wrap; gap: 2px 10px; align-items: baseline;
-    font: 11px/1.5 var(--mono); color: var(--muted);
-    border-top: 1px solid var(--border); padding-top: 3px; margin-top: 1px;
-  }
-  .ctxbar .ctxb { white-space: nowrap; }
-  .ctxbar .ctxb b { font-weight: 400; opacity: .72; margin-right: 3px; }
-  .ctxbar .ctxb i { font-style: normal; color: var(--text); font-variant-numeric: tabular-nums; }
-  .ctxbar .ctxb .pct { color: var(--accent); }
-  .ctxbar .ctxb .cost { color: var(--ok); }
+  .ctx { max-width: 52vw; overflow: hidden; }    /* 胶囊只显“上下文 xx% · 窗口 tokens”，其余点开后看 */
+  .ctx .ctx-io { display: none; }
+  .ctx .ctx-cost { display: none; }
+  .ctx-card { right: auto; left: 0; }            /* 手机上别超出屏幕左边 */
   :root { --cmd-lines: 3; }                      /* 窄屏收起时少给一行 */
 }
 
