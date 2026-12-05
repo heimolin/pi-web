@@ -1531,30 +1531,77 @@ function fillThinkingSelect(level) {
 
 function paintStats(st) {
   const el = $("#ctxInfo");
-  if (!st) { el.textContent = ""; return; }
+  if (!st) { el.innerHTML = ""; el.title = ""; return; }
   const cu = st.contextUsage || {};
   const t = st.tokens || {};
-  // 拆成几个字段，窄屏可以只留最重要的（以前手机端直接隐藏了整个统计）
+  const pct = cu.percent != null ? (Number(cu.percent) || 0).toFixed(1) : null;
+  // 卡片（含展开状态）要先摘下来保住：下面 el.innerHTML 会清空整个胶囊，
+  // 不保的话用户开着卡片时来一次新统计，卡片就被重建/重置了
+  const oldCard = el.querySelector(".ctx-card");
   el.innerHTML = "";
   const part = (cls, text) => { if (text) el.append(h(`span.${cls}`, {}, text)); };
-  if (cu.percent != null) part("ctx-pct", `上下文 ${(Number(cu.percent) || 0).toFixed(1)}%`);
-  if (cu.tokens != null) part("ctx-win", `${fmtNum(cu.tokens)}/${fmtNum(cu.contextWindow)} tk`);
+  part("ctx-pct", pct != null ? `上下文 ${pct}%` : null);
+  part("ctx-win", cu.tokens != null ? `${fmtNum(cu.tokens)}/${fmtNum(cu.contextWindow)} tk` : null);
   part("ctx-io", `in ${fmtNum(t.input)} / out ${fmtNum(t.output)} / cache ${fmtNum(t.cacheRead)}`);
   part("ctx-cost", `$${(st.cost || 0).toFixed(3)}`);
+  let card = oldCard;
+  if (!card) {
+    card = h("div.ctx-card.hidden", {}, h("div.ctx-card-h", {}, "会话统计（再点收起）"));
+  }
+  el.append(card);
+
+  // 展开后的卡片（手机没悬停，靠点胶囊看这些；电脑上是悬停 title）
+  const rows = [
+    ["上下文占用", pct != null ? `${pct}%` : null],
+    ["上下文 tokens", cu.tokens != null ? `${fmtNum(cu.tokens)} / ${fmtNum(cu.contextWindow)}` : null],
+    ["输入 tokens", t.input != null ? fmtNum(t.input) : null],
+    ["输出 tokens", t.output != null ? fmtNum(t.output) : null],
+    ["缓存读", t.cacheRead != null ? fmtNum(t.cacheRead) : null],
+    ["tokens 合计", t.total != null ? fmtNum(t.total) : null],
+    ["费用", `$${st.cost}`],
+    ["消息 / 工具调用", st.totalMessages != null ? `${st.totalMessages} 条 / ${st.toolCalls} 次` : null],
+  ].filter(([, v]) => v != null);
+  // dl 用显式的 dd+dt 成对插入，不重插子元素（重插会把正在展开的卡片重置）
+  let dl = el.querySelector(".ctx-card dl");
+  if (!dl) { dl = h("dl", {}); card.append(dl); }
+  // 成对更新：键不变就只换值（标签顺序变了就重建），不能只比第一行——否则只改后面几项时不生效
+  const dds = [...dl.children].filter((x) => x.tagName === "DD");
+  const keyOk = dds.length === rows.length && dds.every((dd, i) => dd.textContent === rows[i][0]);
+  if (!keyOk) {
+    dl.innerHTML = "";
+    for (const [k, v] of rows) dl.append(h("dd", {}, k), h("dt", {}, v));
+  } else rows.forEach(([k, v], i) => {
+    const dt = dl.children[i * 2 + 1];
+    if (dt.textContent !== v) dt.textContent = v;
+  });
   el.title = `上下文 ${cu.tokens ?? "?"}/${cu.contextWindow ?? "?"} (${cu.percent ?? "?"}%)
 全会话 tokens：in ${t.input} / out ${t.output} / cacheRead ${t.cacheRead} / 合计 ${t.total}
 费用：$${st.cost}
-消息 ${st.totalMessages} 条 · 工具调用 ${st.toolCalls} 次`;
+消息 ${st.totalMessages} 条 · 工具调用 ${st.toolCalls} 次
+点一下可以把这些数字钉在顶栏上`;
 }
 
-// 手机上没有悬停：点统计胶囊把完整数字弹出来
+// 手机上没有悬停：点统计胶囊把完整数字展开成一张卡片（再点收起）
 function wireCtxInfo() {
   const el = $("#ctxInfo");
   el.classList.add("clickable");
+  el.setAttribute("role", "button");
+  el.setAttribute("aria-expanded", "false");
+  if (!el.querySelector(".ctx-card")) el.append(h("div.ctx-card.hidden", {}, h("div.ctx-card-h", {}, "会话统计（再点收起）"), h("dl", {})));
   el.onclick = () => {
-    if (!el.title) return toast("还没有统计信息（打开会话并发一轮后才会有）", "warn");
-    toast(el.title.replace(/\n/g, " ｜ "));
+    const card = el.querySelector(".ctx-card");
+    const has = card?.querySelector("dl")?.children.length;
+    if (!has) return toast("还没有统计信息（打开会话并发一轮后才会有）", "warn");
+    const open = card.classList.toggle("hidden");
+    el.setAttribute("aria-expanded", String(!open));
   };
+  // 点卡片里的内容不要顺手把卡片收起来（方便选中数字复制）
+  el.querySelector(".ctx-card")?.addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#ctxInfo")) return;
+    const card = $("#ctxInfo .ctx-card");
+    if (card && !card.classList.contains("hidden")) { card.classList.add("hidden"); $("#ctxInfo").setAttribute("aria-expanded", "false"); }
+  }, true);
 }
 
 /* ---------------- transcript rendering ---------------- */

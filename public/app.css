@@ -248,13 +248,28 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 .dot.dead { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
 @keyframes pulse { 50% { opacity: .35; } }
 .ctx {
+  position: relative;                              /* 里面的统计卡片靠它定位 */
   font: 11.5px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap;
-  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;   /* 宽屏下信息多时优先让统计信息省略 */
+  flex: 0 1 auto; min-width: 0;
   background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 5px 10px;
 }
 .ctx:empty { display: none; }
 .ctx.clickable { cursor: pointer; }
+.ctx.clickable:hover { color: var(--text); border-color: var(--accent); }
 .ctx span + span::before { content: "·"; margin: 0 6px; color: var(--muted); opacity: .7; }
+/* 宽屏：信息挤不下时先省略中间两项，百分比与费用留着 */
+@media (min-width: 881px) { .ctx { max-width: 30vw; overflow: hidden; } }
+/* 点胶囊展开的完整统计卡片（手机上也能看到和电脑端一样全部数字） */
+.ctx-card {
+  position: absolute; right: 0; top: calc(100% + 7px); z-index: 70;
+  width: min(290px, 92vw); white-space: normal;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-sm);
+  box-shadow: var(--shadow-2); padding: 8px 10px; color: var(--text); font: 12px/1.5 var(--mono);
+}
+.ctx-card-h { color: var(--muted); font-size: 11px; margin-bottom: 5px; }
+.ctx-card dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 0; }
+.ctx-card dt { color: var(--muted); }
+.ctx-card dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 
 /* 侧栏导航 */
 .rail-btn {
@@ -732,8 +747,10 @@ table.t tbody tr:hover td { background: var(--panel-2); }
 .sw-note { color: var(--muted); font-size: 12px; }
 @media (max-width: 480px) {
   #switchSessionBtn { display: inline-flex; }   /* 会话名在窄屏隐藏了，换会话的入口要留下 */
-  .ctx { max-width: 40vw; }                      /* 手机上留“上下文 xx% · $x.xx” */
+  .ctx { max-width: 46vw; overflow: hidden; }    /* 胶囊只占一行：放不下先省中间两项，百分比与费用留着 */
+  .ctx .ctx-io { display: none; }
   .ctx .ctx-win { display: none; }
+  .ctx-card { right: auto; left: 0; }            /* 手机上别超出屏幕左边 */
   :root { --cmd-lines: 3; }                      /* 窄屏收起时少给一行 */
 }
 

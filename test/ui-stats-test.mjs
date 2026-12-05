@@ -8,6 +8,7 @@ try {
   process.exit(0);
 }
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 let window;
@@ -103,34 +104,51 @@ try {
   console.log("✓ 参数行照旧完整（路径 + content 全文），统计只是右上角徽章");
 
 
-  // ---- 流式阶段：pi 用 toolcall_delta 一段段推参数，边流就要边有信息 ----
-  // 只取 app.js 里那几个纯函数（不执行 app.js 的顶层初始化，免得第二份 websocket/定时器把测试挂住）
-  const probe = await (await fetch(BASE + "/app.js")).text();
-  const from = probe.indexOf("/* 展开前要折起来的文本");
-  const to = probe.indexOf("function renderMessage(");
-  assert.ok(from > 0 && to > from, "app.js 里要能切出参数统计这一段（改了注释或顺序就同步这里）");
-  const body = probe.slice(from, to) + "\n;return { partialArgs, toolCardEl, argsText };";
-  // h() / fmtStamp() 的等价实现（toolCardEl 需要它们）
-  const hStub = (tag, attrs, ...kids) => {
-    const [name, ...cls] = String(tag).split(".");
-    const el = doc.createElement(name || "div");
-    for (const c of cls) el.classList.add(c);
-    if (attrs && !(attrs instanceof window.Node) && typeof attrs === "object") {
-      for (const [k, v] of Object.entries(attrs)) {
-        if (typeof v === "function") el.addEventListener(k.replace(/^on/, ""), v);
-        else if (k === "html") el.innerHTML = v;
-        else if (v != null) el.setAttribute(k, String(v));
-      }
-    } else if (attrs != null) kids.unshift(attrs);
-    for (const kid of kids.flat(Infinity)) {
-      if (kid == null || kid === false) continue;
-      el.append(kid instanceof window.Node ? kid : doc.createTextNode(String(kid)));
-    }
-    return el;
-  };
-  const { partialArgs: pArgs, toolCardEl: mkCard } =
-    new Function("h", "fmtStamp", "copyText", "toast", "window", body)(hStub, (t) => (t ? new Date(t).toISOString() : ""), async () => true, () => {}, window);
-  assert.ok(pArgs && mkCard, "app.js 里的 partialArgs / toolCardEl 要能取到");
+
+  // ---- 直接用页面里 boot 过的那份 app.js：把要测的函数显式挂到 window 上再调用 ----
+  // （app.js 是 window.eval 跑的，顶层 function 不会自动进 window；只挂这几个，别改 app.js）
+  // 挂之前先确认服务端给的这份就是最新的（缓存/旧副本会让断言指向一份不存在的实现）
+  const served = await (await fetch(`${BASE}/app.js`)).text();
+  assert.ok(served.includes("ctx-card") && served.includes("keyOk"),
+    "服务端给的 app.js 不是最新版（缺 ctx-card/keyOk）——重启 pi-web 或清缓存");
+  window.eval(`;window.__t = { paintStats, wireCtxInfo, partialArgs, toolCardEl, argsText, argsStats };`);
+  const { partialArgs: pArgs, toolCardEl: mkCard, wireCtxInfo, paintStats } = window.__t;
+  assert.ok(pArgs && mkCard && wireCtxInfo && paintStats, "页面里要能取到这几个函数（改了名字就同步这里）");
+  // ---- 统计卡片：胶囊上看不全的数字，点一下全在（手机端就是靠这个）----
+  const stats = { contextUsage: { percent: 37.4, tokens: 74800, contextWindow: 200000 },
+    tokens: { input: 61234, output: 8901, cacheRead: 23456, total: 93591 }, cost: 0.1234,
+    totalMessages: 421, toolCalls: 96 };
+  paintStats(stats);
+  const pill = doc.querySelector("#ctxInfo");
+  const statCard = pill.querySelector(".ctx-card");
+  assert.ok(statCard.classList.contains("hidden"), "统计卡片默认收起");
+  // label() 每次都现读 DOM：刷新后 dd/dt 会重排，缓存住旧引用就看不到新值
+  const label = (k) => { const i = [...statCard.querySelectorAll("dd")].findIndex((x) => x.textContent === k); return i < 0 ? null : statCard.querySelectorAll("dt")[i]?.textContent; };
+  assert.equal(label("上下文占用"), "37.4%");
+  assert.equal(label("上下文 tokens"), "74.8k / 200.0k");
+  assert.equal(label("输入 tokens"), "61.2k");
+  assert.equal(label("输出 tokens"), "8.9k");
+  assert.equal(label("缓存读"), "23.5k");   // fmtNum 是 (n/1000).toFixed(1)
+  assert.equal(label("tokens 合计"), "93.6k");
+  assert.equal(label("费用"), "$0.1234");
+  assert.equal(label("消息 / 工具调用"), "421 条 / 96 次");
+  console.log("✓ 统计卡片 8 项数字齐全（上下文占用/窗口 tokens/in/out/缓存读/合计/费用/消息与工具调用）");
+
+  // 点胶囊展开，点别处收起；展开状态下再来一次统计更新不会把卡片重建（也不会被重置）
+  pill.click();   // jsdom 没有 HTMLElement.click() 之外的派发方式；MouseEvent 构造里的 target 也不会被覆盖
+  assert.ok(!statCard.classList.contains("hidden"), "点一下展开");
+  assert.equal(pill.getAttribute("aria-expanded"), "true");
+  paintStats({ contextUsage: { percent: 40.1, tokens: 80200, contextWindow: 200000 },
+    tokens: { input: 66000, output: 9100, cacheRead: 24000, total: 99100 }, cost: 0.1400, totalMessages: 430, toolCalls: 99 });
+  assert.ok(!statCard.classList.contains("hidden"), "统计更新时不把展开的卡片重置掉");
+  assert.ok(pill.contains(statCard), "统计更新时卡片本身被保住（不是删掉重建——否则展开状态会丢）");
+  assert.equal(label("上下文占用"), "40.1%");
+  assert.equal(statCard.querySelectorAll("dd").length, 8, `刷新后仍是 8 行（实得 ${statCard.querySelectorAll("dd").length}）`);
+  assert.equal(label("tokens 合计"), "99.1k");
+  assert.equal(label("费用"), "$0.14");
+  doc.body.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  assert.ok(statCard.classList.contains("hidden"), "点别处收起");
+  console.log("✓ 点胶囊展开/收起、统计刷新不重置卡片");
 
   // 一段写了一半的 write 参数（JSON 还没闭合）
   const frag = '{"path": "/root/pi-web/public/ap' +
