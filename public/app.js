@@ -1529,6 +1529,22 @@ function fillThinkingSelect(level) {
   if (level) sel.value = level;
 }
 
+// 刷新顶栏统计胶囊。回合中途（每条消息 / 每个工具跑完）也要更新，
+// 不用等整回合结束或刷新页面。带节流避免每个事件都打 RPC，
+// 但用“保底刷新”保证最后一次事件的值一定会被画上去（不会漏掉最新状态）。
+let _statsAt = 0, _statsTimer = null;
+function refreshStats() {
+  if (!S.conn) return;
+  const now = Date.now();
+  const fire = () => {
+    _statsAt = Date.now();
+    S.conn.cmd({ type: "get_session_stats" }, 30_000).then(paintStats).catch(() => {});
+  };
+  if (now - _statsAt >= 1000) { fire(); return; }
+  if (_statsTimer) return;                 // 已经排了保底刷新，不重复排
+  _statsTimer = setTimeout(() => { _statsTimer = null; fire(); }, 1000 - (now - _statsAt));
+}
+
 function paintStats(st) {
   const el = $("#ctxInfo");
   if (!st) { el.innerHTML = ""; el.title = ""; return; }
@@ -2234,7 +2250,7 @@ function onPiEvent(ev) {
     case "agent_start": setstatus("run"); break;
     case "agent_settled":
       setstatus("idle");
-      S.conn?.cmd({ type: "get_session_stats" }).then(paintStats).catch(() => {});
+      refreshStats();
       loadSessions().catch(() => {});
       break;
     case "turn_start": break;
@@ -2247,6 +2263,7 @@ function onPiEvent(ev) {
       liveDirty.clear();
       if (live) { live.el.remove(); live = null; }
       if (ev.message) appendMsg(ev.message);
+      refreshStats();   // 每条消息完成都刷新统计（tokens/上下文变了），不用等整回合结束
       break;
     }
     case "tool_execution_start": {
@@ -2271,6 +2288,7 @@ function onPiEvent(ev) {
         card.setImages?.(imgs);
         card.setTs?.(Date.now());
       }
+      refreshStats();   // 每个工具跑完刷新统计
       break;
     }
     case "queue_update": paintQueue(ev); queueBadgeRefresh(); break;
