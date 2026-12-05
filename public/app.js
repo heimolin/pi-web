@@ -1579,6 +1579,21 @@ function paintStats(st) {
 费用：$${st.cost}
 消息 ${st.totalMessages} 条 · 工具调用 ${st.toolCalls} 次
 点一下可以把这些数字钉在顶栏上`;
+
+  // 手机端常驻统计行：不用点任何东西，直接把全部数字摆出来（电脑端这条是隐藏的）
+  const bar = $("#ctxBar");
+  if (bar) {
+    bar.innerHTML = "";
+    const cell = (k, v, cls) => { if (v != null) bar.append(h("span.ctxb", {}, h("b", { class: cls || "" }, k), h("i", {}, v))); };
+    cell("上下文", pct != null ? `${pct}%` : null, "pct");
+    cell("窗口", cu.tokens != null ? `${fmtNum(cu.tokens)}/${fmtNum(cu.contextWindow)}` : null);
+    cell("输入", t.input != null ? fmtNum(t.input) : null);
+    cell("输出", t.output != null ? fmtNum(t.output) : null);
+    cell("缓存读", t.cacheRead != null ? fmtNum(t.cacheRead) : null);
+    cell("合计", t.total != null ? fmtNum(t.total) : null);
+    cell("费用", `$${(st.cost || 0).toFixed(3)}`, "cost");
+    cell("消息", st.totalMessages != null ? `${st.totalMessages}条/${st.toolCalls}次` : null);
+  }
 }
 
 // 手机上没有悬停：点统计胶囊把完整数字展开成一张卡片（再点收起）
@@ -1593,6 +1608,7 @@ function wireCtxInfo() {
     const has = card?.querySelector("dl")?.children.length;
     if (!has) return toast("还没有统计信息（打开会话并发一轮后才会有）", "warn");
     const open = card.classList.toggle("hidden");
+    el.classList.toggle("open", !open);   // 胶囊上的小箭头跟着转
     el.setAttribute("aria-expanded", String(!open));
   };
   // 点卡片里的内容不要顺手把卡片收起来（方便选中数字复制）
@@ -1600,7 +1616,7 @@ function wireCtxInfo() {
   document.addEventListener("click", (e) => {
     if (e.target.closest("#ctxInfo")) return;
     const card = $("#ctxInfo .ctx-card");
-    if (card && !card.classList.contains("hidden")) { card.classList.add("hidden"); $("#ctxInfo").setAttribute("aria-expanded", "false"); }
+    if (card && !card.classList.contains("hidden")) { card.classList.add("hidden"); $("#ctxInfo").classList.remove("open"); $("#ctxInfo").setAttribute("aria-expanded", "false"); }
   }, true);
 }
 
