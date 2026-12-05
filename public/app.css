@@ -269,7 +269,9 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 @media (min-width: 881px) { .ctx { max-width: 30vw; overflow: hidden; } }
 /* 点胶囊展开的完整统计卡片（手机上也能看到和电脑端一样全部数字） */
 .ctx-card {
-  position: absolute; right: 0; top: calc(100% + 7px); z-index: 70;
+  /* 挂到 body、fixed 定位（top/left 由 wireCtxInfo 按胶囊位置算），
+     不能留在顶栏里：顶栏窄屏是 overflow-x:auto 的滚动容器，会把卡片裁掉 */
+  position: fixed; z-index: 90;
   width: min(290px, 92vw); white-space: normal;
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-sm);
   box-shadow: var(--shadow-2); padding: 8px 10px; color: var(--text); font: 12px/1.5 var(--mono);
@@ -758,7 +760,6 @@ table.t tbody tr:hover td { background: var(--panel-2); }
   .ctx { max-width: 52vw; overflow: hidden; }    /* 胶囊只显“上下文 xx% · 窗口 tokens”，其余点开后看 */
   .ctx .ctx-io { display: none; }
   .ctx .ctx-cost { display: none; }
-  .ctx-card { right: auto; left: 0; }            /* 手机上别超出屏幕左边 */
   :root { --cmd-lines: 3; }                      /* 窄屏收起时少给一行 */
 }
 

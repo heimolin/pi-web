@@ -1535,22 +1535,21 @@ function paintStats(st) {
   const cu = st.contextUsage || {};
   const t = st.tokens || {};
   const pct = cu.percent != null ? (Number(cu.percent) || 0).toFixed(1) : null;
-  // 卡片（含展开状态）要先摘下来保住：下面 el.innerHTML 会清空整个胶囊，
-  // 不保的话用户开着卡片时来一次新统计，卡片就被重建/重置了
-  const oldCard = el.querySelector(".ctx-card");
   el.innerHTML = "";
   const part = (cls, text) => { if (text) el.append(h(`span.${cls}`, {}, text)); };
   part("ctx-pct", pct != null ? `上下文 ${pct}%` : null);
   part("ctx-win", cu.tokens != null ? `${fmtNum(cu.tokens)}/${fmtNum(cu.contextWindow)} tk` : null);
   part("ctx-io", `in ${fmtNum(t.input)} / out ${fmtNum(t.output)} / cache ${fmtNum(t.cacheRead)}`);
   part("ctx-cost", `$${(st.cost || 0).toFixed(3)}`);
-  let card = oldCard;
-  if (!card) {
-    card = h("div.ctx-card.hidden", {}, h("div.ctx-card-h", {}, "会话统计（再点收起）"));
-  }
-  el.append(card);
 
-  // 展开后的卡片（手机没悬停，靠点胶囊看这些；电脑上是悬停 title）
+  // 展开后的完整数字：卡片挂在 body（#ctxCard，wireCtxInfo 建的），不在胶囊里——
+  // 在胶囊里的话会被顶栏的 overflow-x 裁掉。这里只更新内容，不动它的显隐/位置。
+  let card = $("#ctxCard");
+  if (!card) {
+    card = h("div.ctx-card.hidden", {}, h("div.ctx-card-h", {}, "会话统计（再点收起）"), h("dl", {}));
+    card.id = "ctxCard";
+    document.body.append(card);
+  }
   const rows = [
     ["上下文占用", pct != null ? `${pct}%` : null],
     ["上下文 tokens", cu.tokens != null ? `${fmtNum(cu.tokens)} / ${fmtNum(cu.contextWindow)}` : null],
@@ -1561,10 +1560,8 @@ function paintStats(st) {
     ["费用", `$${st.cost}`],
     ["消息 / 工具调用", st.totalMessages != null ? `${st.totalMessages} 条 / ${st.toolCalls} 次` : null],
   ].filter(([, v]) => v != null);
-  // dl 用显式的 dd+dt 成对插入，不重插子元素（重插会把正在展开的卡片重置）
-  let dl = el.querySelector(".ctx-card dl");
-  if (!dl) { dl = h("dl", {}); card.append(dl); }
-  // 成对更新：键不变就只换值（标签顺序变了就重建），不能只比第一行——否则只改后面几项时不生效
+  const dl = card.querySelector("dl");
+  // 成对更新：键不变就只换值（标签顺序变了就重建）
   const dds = [...dl.children].filter((x) => x.tagName === "DD");
   const keyOk = dds.length === rows.length && dds.every((dd, i) => dd.textContent === rows[i][0]);
   if (!keyOk) {
@@ -1587,22 +1584,37 @@ function wireCtxInfo() {
   el.classList.add("clickable");
   el.setAttribute("role", "button");
   el.setAttribute("aria-expanded", "false");
-  if (!el.querySelector(".ctx-card")) el.append(h("div.ctx-card.hidden", {}, h("div.ctx-card-h", {}, "会话统计（再点收起）"), h("dl", {})));
+  // 卡片挂到 body、fixed 定位到胶囊下方：顶栏在窄屏是 overflow-x:auto 的滚动容器，
+  // 卡片若留在顶栏里会被它裁掉（箭头转了但看不到内容就是这个原因）
+  let card = $("#ctxCard");
+  if (!card) {
+    card = h("div.ctx-card.hidden", {}, h("div.ctx-card-h", {}, "会话统计（再点收起）"), h("dl", {}));
+    card.id = "ctxCard";
+    document.body.append(card);
+  }
+  const place = () => {
+    const r = el.getBoundingClientRect();
+    card.style.top = `${r.bottom + 7}px`;
+    // 手机贴左、其余跟胶囊右缘对齐；都不超出视口
+    const mobile = window.matchMedia("(max-width: 480px)").matches;
+    const w = card.offsetWidth || 280;
+    card.style.left = mobile ? "8px" : `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
+  };
   el.onclick = () => {
-    const card = el.querySelector(".ctx-card");
-    const has = card?.querySelector("dl")?.children.length;
+    const has = card.querySelector("dl")?.children.length;
     if (!has) return toast("还没有统计信息（打开会话并发一轮后才会有）", "warn");
     const open = card.classList.toggle("hidden");
     el.classList.toggle("open", !open);   // 胶囊上的小箭头跟着转
     el.setAttribute("aria-expanded", String(!open));
+    if (!open) place();
   };
   // 点卡片里的内容不要顺手把卡片收起来（方便选中数字复制）
-  el.querySelector(".ctx-card")?.addEventListener("click", (e) => e.stopPropagation());
+  card.addEventListener("click", (e) => e.stopPropagation());
   document.addEventListener("click", (e) => {
-    if (e.target.closest("#ctxInfo")) return;
-    const card = $("#ctxInfo .ctx-card");
-    if (card && !card.classList.contains("hidden")) { card.classList.add("hidden"); $("#ctxInfo").classList.remove("open"); $("#ctxInfo").setAttribute("aria-expanded", "false"); }
+    if (e.target.closest("#ctxInfo") || e.target.closest("#ctxCard")) return;
+    if (!card.classList.contains("hidden")) { card.classList.add("hidden"); el.classList.remove("open"); el.setAttribute("aria-expanded", "false"); }
   }, true);
+  window.addEventListener("resize", () => { if (!card.classList.contains("hidden")) place(); }, { passive: true });
 }
 
 /* ---------------- transcript rendering ---------------- */

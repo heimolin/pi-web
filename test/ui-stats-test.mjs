@@ -120,7 +120,8 @@ try {
     totalMessages: 421, toolCalls: 96 };
   paintStats(stats);
   const pill = doc.querySelector("#ctxInfo");
-  const statCard = pill.querySelector(".ctx-card");
+  const statCard = doc.querySelector("#ctxCard");   // 卡片挂在 body（不再在胶囊里，否则会被顶栏 overflow 裁掉）
+  assert.ok(statCard, "统计卡片 #ctxCard 应挂在 body 上");
   assert.ok(statCard.classList.contains("hidden"), "统计卡片默认收起");
   // label() 每次都现读 DOM：刷新后 dd/dt 会重排，缓存住旧引用就看不到新值
   const label = (k) => { const i = [...statCard.querySelectorAll("dd")].findIndex((x) => x.textContent === k); return i < 0 ? null : statCard.querySelectorAll("dt")[i]?.textContent; };
@@ -141,7 +142,7 @@ try {
   paintStats({ contextUsage: { percent: 40.1, tokens: 80200, contextWindow: 200000 },
     tokens: { input: 66000, output: 9100, cacheRead: 24000, total: 99100 }, cost: 0.1400, totalMessages: 430, toolCalls: 99 });
   assert.ok(!statCard.classList.contains("hidden"), "统计更新时不把展开的卡片重置掉");
-  assert.ok(pill.contains(statCard), "统计更新时卡片本身被保住（不是删掉重建——否则展开状态会丢）");
+  assert.ok(doc.body.contains(statCard), "统计更新时卡片本身被保住（不是删掉重建——否则展开状态会丢）");
   assert.equal(label("上下文占用"), "40.1%");
   assert.equal(statCard.querySelectorAll("dd").length, 8, `刷新后仍是 8 行（实得 ${statCard.querySelectorAll("dd").length}）`);
   assert.equal(label("tokens 合计"), "99.1k");

@@ -49,13 +49,14 @@ try {
   const t = (n) => `2026-01-01T00:00:0${n}.000Z`;
   fs.writeFileSync(file, [
     JSON.stringify({ type: "session", version: 3, id: sid, timestamp: t(0), cwd: WS }),
-    JSON.stringify({ type: "message", id: "u1", parentId: null, timestamp: t(1), message: { role: "user", content: [{ type: "text", text: "跑一下" }], usage: { input: 0, output: 0 } } }),
-    JSON.stringify({ type: "message", id: "a1", parentId: "u1", timestamp: t(2), message: { role: "assistant", provider: "local", model: "test", content: [{ type: "toolCall", id: "call1", name: "bash", arguments: { command: CMD } }], usage: { input: 10, output: 5 }, stopReason: "toolUse" } }),
+    JSON.stringify({ type: "model_change", id: "mc1", parentId: null, timestamp: t(1), provider: "local", modelId: "Qwen4-35B-A3B-UD-Q4_K_XL" }),
+    JSON.stringify({ type: "message", id: "u1", parentId: "mc1", timestamp: t(1), message: { role: "user", content: [{ type: "text", text: "跑一下" }], usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } } }),
+    JSON.stringify({ type: "message", id: "a1", parentId: "u1", timestamp: t(2), message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [{ type: "toolCall", id: "call1", name: "bash", arguments: { command: CMD } }], usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse" } }),
     JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: t(3), message: { role: "toolResult", toolCallId: "call1", toolName: "bash", content: [{ type: "text", text: "输出 1\n输出 2" }], isError: false } }),
-    JSON.stringify({ type: "message", id: "a2", parentId: "r1", timestamp: t(4), message: { role: "assistant", provider: "local", model: "test", content: [{ type: "toolCall", id: "call2", name: "edit", arguments: { path: "/root/pi-web/src/pi/manager.js", edits: [
+    JSON.stringify({ type: "message", id: "a2", parentId: "r1", timestamp: t(4), message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [{ type: "toolCall", id: "call2", name: "edit", arguments: { path: "/root/pi-web/src/pi/manager.js", edits: [
       { oldText: "if (idleMs > this.cfg.idleShutdownMs) {\n  this.close(s.meta.id);\n}", newText: "const live = this.liveWorkFor(s);\nif (live) return;\nif (idleMs > this.cfg.idleShutdownMs) {\n  this.close(s.meta.id);\n}" },
       { oldText: "旧的一行", newText: "新的行", allowMultiple: true },
-    ] } }], usage: { input: 3, output: 4 }, stopReason: "toolUse" } }),
+    ] } }], usage: { input: 3, output: 4, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse" } }),
     JSON.stringify({ type: "message", id: "r2", parentId: "a2", timestamp: t(5), message: { role: "toolResult", toolCallId: "call2", toolName: "edit", content: [{ type: "text", text: "已编辑 /root/pi-web/src/pi/manager.js" }], isError: false } }),
   ].join("\n") + "\n");
 
@@ -155,6 +156,24 @@ try {
   const m2 = await measure(mb);
   ok(m2.args.h >= m2.scrollH - 1, `手机展开后全铺开（${m2.args.h}px）`);
   ok(m2.copy && m2.copy.w > 20, `手机展开时「复制」在右上角可见（${m2.copy.w}px）`);
+
+  // 统计卡片：点胶囊后要真的可见（以前卡片在顶栏里，被顶栏 overflow-x 裁掉——箭头转了却看不见）
+  // 统计是异步加载的，先等胶囊有内容再点，否则点了只是弹 toast
+  await mb.waitForFunction(() => (document.querySelector("#ctxCard")?.querySelectorAll("dd").length || 0) > 0, { timeout: 15000 });
+  await mb.evaluate(() => document.querySelector("#ctxInfo").click());
+  await sleep(250);
+
+  const cardVis = await mb.evaluate(() => {
+    const card = document.querySelector("#ctxCard"), pill = document.querySelector("#ctxInfo");
+    if (!card) return { ok: false, why: "没有 #ctxCard" };
+    const cr = card.getBoundingClientRect(), pr = pill.getBoundingClientRect();
+    const cx = cr.left + cr.width / 2, cy = cr.top + Math.min(cr.height / 2, 40);
+    const topEl = document.elementFromPoint(cx, cy);
+    return { ok: !card.classList.contains("hidden") && cr.top >= pr.bottom - 2 && !!(topEl && (topEl === card || card.contains(topEl))),
+      hidden: card.classList.contains("hidden"), belowPill: cr.top >= pr.bottom - 2,
+      visible: !!(topEl && (topEl === card || card.contains(topEl))), rows: card.querySelectorAll("dd").length };
+  });
+  ok(cardVis.ok, `手机点胶囊后统计卡片真的可见（不被顶栏裁掉）：hidden=${cardVis.hidden} 在胶囊下方=${cardVis.belowPill} 可见=${cardVis.visible} ${cardVis.rows} 行`);
 
   console.log("\n全部通过");
 } catch (e) {
