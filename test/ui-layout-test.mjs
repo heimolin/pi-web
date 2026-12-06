@@ -227,22 +227,6 @@ try {
   await mb.evaluate(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollHeight; });
   await sleep(300);
   ok((await floatState()).hidden, "滑过展开块后开关消失");
-  // 输出中的思考块也带“思考过程”标题和折叠开关（以前是裸 div：没标题没开关，回合结束才补上）
-  await mb.evaluate(() => {
-    const ev = window.__t.onPiEvent;
-    ev({ type: "message_start", message: { role: "assistant", provider: "local", model: "m", content: [] } });
-    ev({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } });
-    ev({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "流式思考内容：应该带标题和折叠开关。" } });
-  });
-  await sleep(300);
-  const mid = await mb.evaluate(() => {
-    const ds = [...document.querySelectorAll('#transcript details[data-btype="thinking"]')];
-    const bare = [...document.querySelectorAll('#transcript .thinking')].filter((d) => d.closest("details") === null).length;
-    return { n: ds.length, labeled: ds.filter((d) => d.querySelector("summary")?.textContent?.includes("思考过程")).length, bare };
-  });
-  ok(mid.n >= 2 && mid.labeled === mid.n && mid.bare === 0, `输出中的思考块也带标题与开关（details=${mid.n}、带标题=${mid.labeled}、裸div=${mid.bare}）`);
-  await mb.evaluate(() => window.__t.onPiEvent({ type: "message_end", message: null }));   // 清掉实时壳，别影响后面断言
-  await sleep(200);
 
 
   // 统计卡片：点胶囊后要真的可见（以前卡片在顶栏里，被顶栏 overflow-x 裁掉——箭头转了却看不见）
@@ -285,6 +269,40 @@ try {
   });
   ok(iso.n === 1 && iso.open[0] === true, `新会话思考块默认展开（不受上一个会话收起偏好影响）：${JSON.stringify(iso)}`);
   ok((await pref("thinking")) === false, "上一个会话的偏好仍是 false（按会话存，互不串）");
+
+  // 输出中的思考块：带“思考过程”标题和开关；折叠时标题行实时显示最新一行思考
+  await mb.evaluate(() => window.__t.setBlockPref("thinking", false));   // 本会话偏好：折叠
+  await sleep(100);
+  await mb.evaluate(() => {
+    const ev = window.__t.onPiEvent;
+    ev({ type: "message_start", message: { role: "assistant", provider: "local", model: "m", content: [] } });
+    ev({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } });
+    ev({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "第一行思考。\n第二行是最新的思考。" } });
+  });
+  await sleep(300);
+  const mid = await mb.evaluate(() => {
+    const ds = [...document.querySelectorAll('#transcript details[data-btype="thinking"]')];
+    const bare = [...document.querySelectorAll('#transcript .thinking')].filter((d) => d.closest("details") === null).length;
+    const last = ds[ds.length - 1];
+    const pv = last?.querySelector("summary .think-preview");
+    return { n: ds.length, labeled: ds.filter((d) => d.querySelector("summary")?.textContent?.includes("思考过程")).length,
+      bare, preview: pv?.textContent ?? null, pvDisplay: pv ? getComputedStyle(pv).display : null, open: last?.open ?? null };
+  });
+  ok(mid.n >= 2 && mid.labeled === mid.n && mid.bare === 0, `输出中的思考块也带标题与开关（details=${mid.n}、带标题=${mid.labeled}、裸div=${mid.bare}）`);
+  ok(mid.open === false && mid.preview === "第二行是最新的思考。", `折叠时标题行实时显示最新一行思考（${mid.preview}）`);
+  ok(mid.pvDisplay && mid.pvDisplay !== "none", "折叠时预览可见");
+  const liveDetails = await mb.$$('#transcript details[data-btype="thinking"]');
+  await (await liveDetails[liveDetails.length - 1].$("summary")).click();
+  await sleep(200);
+  const mid2 = await mb.evaluate(() => {
+    const ds = [...document.querySelectorAll('#transcript details[data-btype="thinking"]')];
+    const last = ds[ds.length - 1];
+    const pv = last?.querySelector("summary .think-preview");
+    return { open: last?.open, pvDisplay: pv ? getComputedStyle(pv).display : null };
+  });
+  ok(mid2.open === true && mid2.pvDisplay === "none", `展开后隐藏预览、看正文（open=${mid2.open}、预览=${mid2.pvDisplay}）`);
+  await mb.evaluate(() => window.__t.onPiEvent({ type: "message_end", message: null }));   // 清掉实时壳
+  await sleep(200);
 
   console.log("\n全部通过");
 } catch (e) {

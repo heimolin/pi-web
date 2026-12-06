@@ -416,6 +416,13 @@ input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; m
 .thinking { border-left: 3px solid color-mix(in srgb, var(--accent) 35%, var(--border)); padding: 6px 10px; color: var(--muted); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; }
 details[open] > .thinking { border-left-width: 3px; }
 .msg details summary.muted { cursor: pointer; padding: 2px 0; list-style-position: inside; }
+/* 思考块折叠时标题行实时显示最新一行思考；展开时隐藏（正文就在下面） */
+.msg details summary .think-preview {
+  display: inline-block; max-width: 55%; margin-left: 8px; vertical-align: bottom;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); opacity: .8; font-weight: 400;
+}
+details.thinkblock[open] > summary .think-preview { display: none; }
 .msg details[open] summary.muted { margin-bottom: 2px; }
 
 .toolcard { border: 1px solid var(--border); border-radius: var(--r-sm); margin: 7px 0; background: var(--panel-2); overflow: hidden; box-shadow: var(--shadow-1); }

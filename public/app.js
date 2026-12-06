@@ -2009,6 +2009,20 @@ function toolCardEl(name, args, toolCallId, ts) {
 const imageBlocks = (content) => (Array.isArray(content) ? content : []).filter((c) => c && c.type === "image");
 const textOf = (content) => (Array.isArray(content) ? content : []).map((c) => (c.type === "text" ? c.text : c.type === "image" ? "" : `[${c.mimeType || c.type}]`)).join("\n");
 
+/* 思考块折叠时，标题行实时显示最新一行思考内容（展开时隐藏，看正文） */
+const lastThinkLine = (s) => {
+  const t = String(s || "").trim();
+  const i = t.lastIndexOf("\n");
+  const line = (i >= 0 ? t.slice(i + 1) : t).replace(/\s+/g, " ").trim();
+  return line.length > 90 ? `${line.slice(0, 90)}…` : line;
+};
+const thinkPreviewEl = (text) => h("span.think-preview", {}, lastThinkLine(text));
+const syncThinkPreview = (inner) => {
+  const d = inner.closest?.("details");
+  const pv = d?.querySelector("summary .think-preview");
+  if (pv) pv.textContent = lastThinkLine(inner.textContent);
+};
+
 function renderMessage(m) {
   const wrap = document.createElement("div");
   switch (m?.role) {
@@ -2029,7 +2043,7 @@ function renderMessage(m) {
       const body = el.querySelector(".body");
       for (const c of m.content || []) {
         if (c.type === "text" && c.text.trim()) body.append(h("div", { html: md(c.text) }));
-        else if (c.type === "thinking") body.append(h("details.thinkblock", { "data-btype": "thinking", ...(curBlockPref().thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程"), h("div.thinking", {}, c.thinking || "")));
+        else if (c.type === "thinking") body.append(h("details.thinkblock", { "data-btype": "thinking", ...(curBlockPref().thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程", thinkPreviewEl(c.thinking)), h("div.thinking", {}, c.thinking || "")));
         else if (c.type === "toolCall") body.append(toolCardEl(c.name, c.arguments, c.id, msgTs(m)));
       }
       if (m.errorMessage) body.append(h("div.error", {}, m.errorMessage));
@@ -2236,7 +2250,7 @@ function startLive(message = {}) {
       live.blocks.set(i, { kind: "text", el: d, text: c.text || "" });
     } else if (c.type === "thinking") {
       const d = h("div.thinking", {}, c.thinking || "");
-      body.append(h("details.thinkblock", { "data-btype": "thinking", ...(curBlockPref().thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程"), d));
+      body.append(h("details.thinkblock", { "data-btype": "thinking", ...(curBlockPref().thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程", thinkPreviewEl(c.thinking)), d));
       live.blocks.set(i, { kind: "thinking", el: d, text: c.thinking || "" });
     } else if (c.type === "toolCall") {
       const card = toolCardEl(c.name || "tool", c.arguments, c.id, live.ts);
@@ -2263,7 +2277,7 @@ function liveUpdate(ev) {
       // 和历史/重连路径同结构：details + summary，输出中也带“思考过程”标题和折叠开关；
       // 增量写进内层 div（el），不能写 details 否则会把 summary 抹掉
       inner = h("div.thinking", {});
-      nel = h("details.thinkblock", { "data-btype": "thinking", ...(curBlockPref().thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程"), inner);
+      nel = h("details.thinkblock", { "data-btype": "thinking", ...(curBlockPref().thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程", thinkPreviewEl("")), inner);
     } else { nel = h("div", {}); inner = nel; }
     live.body.append(nel);
     const nb = { kind, el: inner, text: "" };
@@ -2275,8 +2289,8 @@ function liveUpdate(ev) {
     case "text_delta": { const bb = ensure("text"); bb.text += ev.delta || ""; liveDirty.add(bb); paintLive(); break; }
     case "text_end": { const bb = ensure("text"); bb.text = ev.content ?? bb.text; dropLive(bb); bb.el.innerHTML = md(bb.text); break; }
     case "thinking_start": ensure("thinking"); break;
-    case "thinking_delta": { const bb = ensure("thinking"); bb.text += ev.delta || ""; liveDirty.add(bb); paintLive(); break; }
-    case "thinking_end": { const bb = ensure("thinking"); dropLive(bb); bb.el.textContent = ev.content ?? bb.text; break; }
+    case "thinking_delta": { const bb = ensure("thinking"); bb.text += ev.delta || ""; liveDirty.add(bb); paintLive(); syncThinkPreview(bb.el); break; }
+    case "thinking_end": { const bb = ensure("thinking"); dropLive(bb); bb.el.textContent = ev.content ?? bb.text; syncThinkPreview(bb.el); break; }
     case "toolcall_start": {
       const card = toolCardEl(ev.toolName || "tool", null, ev.id, Date.now());
       live.body.append(card);
