@@ -165,6 +165,24 @@ try {
   assert.ok(chips.some((t) => t.includes("b")), "筛选条应出现新工作区芯片");
   console.log("✓ 「+ 加工作区」：输入目录即加，芯片行同步");
 
+  // 点工作区芯片后，「新建会话」默认在该芯片目录下（旧的顶栏目录偏好被清掉）
+  {
+    w.__S.cwdPref = WS_A;   // 模拟“刚在顶栏改过工作目录”的残留状态
+    const chipB = doc.querySelector(`#wsChips .chip[title^="${WS_B}"]`);
+    assert.ok(chipB, "筛选条上应有 b 目录的芯片");
+    chipB.click();
+    await sleep(400);
+    assert.equal(w.__S.wsFilter, WS_B, "点芯片应选中该工作区");
+    assert.equal(w.__S.cwdPref, "", "点芯片应清掉旧的顶栏目录偏好");
+    $("#newSessionBtn").click();
+    await sleep(400);
+    assert.ok($("#modal").classList.contains("hidden") === false || $("#nsCwd"), "新建会话弹窗应打开");
+    assert.equal($("#nsCwd").value, WS_B, `选中芯片后新建会话默认该目录（实得 ${$("#nsCwd").value}）`);
+    console.log("✓ 点工作区芯片后，新建会话默认在芯片目录下（", $("#nsCwd").value, "）");
+    [...doc.querySelectorAll("#modal .btn")].find((b) => b.textContent === "取消")?.click();
+    await sleep(200);
+  }
+
   dom.window.close();
   console.log("\n全部通过");
 } catch (e) {

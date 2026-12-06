@@ -631,7 +631,8 @@ function renderWsChips() {
     box.append(
       h("span.chip" + (S.wsFilter === d.path ? ".active" : "") + (d.kind === "dyn" ? ".dyn" : ""), {
         title: `${d.path} · ${tips[d.kind] || ""}`,
-        onclick: () => { S.wsFilter = d.path; loadSessions(); },
+        // 选中芯片 = “现在在这个工作区”：清掉旧的顶栏目录偏好，让新建会话默认落到芯片目录
+        onclick: () => { S.wsFilter = d.path; S.cwdPref = ""; loadSessions(); },
       },
         wsLabel(d.path, paths),
         h("button.chip-x", {
@@ -1257,7 +1258,7 @@ async function launchSession(b) {
 }
 
 async function newSessionDialog() {
-  const initialCwd = S.cwdPref || S.current?.cwd || S.fsRoot || (S.roots?.workspaces?.[0]?.path ?? "");
+  const initialCwd = S.cwdPref || S.wsFilter || S.current?.cwd || S.fsRoot || (S.roots?.workspaces?.[0]?.path ?? "");
   const errLine = h("div.error.hidden", {}, "");
   const form = h("div.form", {},
     h("label", {}, "工作目录"),
