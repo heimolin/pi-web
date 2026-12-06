@@ -227,6 +227,22 @@ try {
   await mb.evaluate(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollHeight; });
   await sleep(300);
   ok((await floatState()).hidden, "滑过展开块后开关消失");
+  // 输出中的思考块也带“思考过程”标题和折叠开关（以前是裸 div：没标题没开关，回合结束才补上）
+  await mb.evaluate(() => {
+    const ev = window.__t.onPiEvent;
+    ev({ type: "message_start", message: { role: "assistant", provider: "local", model: "m", content: [] } });
+    ev({ type: "message_update", assistantMessageEvent: { type: "thinking_start", contentIndex: 0 } });
+    ev({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "流式思考内容：应该带标题和折叠开关。" } });
+  });
+  await sleep(300);
+  const mid = await mb.evaluate(() => {
+    const ds = [...document.querySelectorAll('#transcript details[data-btype="thinking"]')];
+    const bare = [...document.querySelectorAll('#transcript .thinking')].filter((d) => d.closest("details") === null).length;
+    return { n: ds.length, labeled: ds.filter((d) => d.querySelector("summary")?.textContent?.includes("思考过程")).length, bare };
+  });
+  ok(mid.n >= 2 && mid.labeled === mid.n && mid.bare === 0, `输出中的思考块也带标题与开关（details=${mid.n}、带标题=${mid.labeled}、裸div=${mid.bare}）`);
+  await mb.evaluate(() => window.__t.onPiEvent({ type: "message_end", message: null }));   // 清掉实时壳，别影响后面断言
+  await sleep(200);
 
 
   // 统计卡片：点胶囊后要真的可见（以前卡片在顶栏里，被顶栏 overflow-x 裁掉——箭头转了却看不见）

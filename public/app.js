@@ -2235,7 +2235,7 @@ function startLive(message = {}) {
       live.blocks.set(i, { kind: "text", el: d, text: c.text || "" });
     } else if (c.type === "thinking") {
       const d = h("div.thinking", {}, c.thinking || "");
-      body.append(h("details", { open: "" }, h("summary.muted", {}, "思考过程（输出中）"), d));
+      body.append(h("details.thinkblock", { "data-btype": "thinking", ...(curBlockPref().thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程"), d));
       live.blocks.set(i, { kind: "thinking", el: d, text: c.thinking || "" });
     } else if (c.type === "toolCall") {
       const card = toolCardEl(c.name || "tool", c.arguments, c.id, live.ts);
@@ -2256,12 +2256,16 @@ function liveUpdate(ev) {
   let b = live.blocks.get(i);
   const ensure = (kind) => {
     if (b && b.kind === kind) return b;
-    let nel;
-    if (kind === "text") nel = h("div", {});
-    else if (kind === "thinking") nel = h("div.thinking", {});
-    else nel = h("div", {});
+    let nel, inner;
+    if (kind === "text") { nel = h("div", {}); inner = nel; }
+    else if (kind === "thinking") {
+      // 和历史/重连路径同结构：details + summary，输出中也带“思考过程”标题和折叠开关；
+      // 增量写进内层 div（el），不能写 details 否则会把 summary 抹掉
+      inner = h("div.thinking", {});
+      nel = h("details.thinkblock", { "data-btype": "thinking", ...(curBlockPref().thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程"), inner);
+    } else { nel = h("div", {}); inner = nel; }
     live.body.append(nel);
-    const nb = { kind, el: nel, text: "" };
+    const nb = { kind, el: inner, text: "" };
     if (!b) live.blocks.set(i, nb);   // 同一个 contentIndex 已是别的类型（工具卡）：不顶掉它，另起一块
     return nb;
   };
@@ -3255,4 +3259,4 @@ boot().catch((e) => { console.error(e); toast("启动失败: " + e.message, "err
 
 // 给界面测试用：把状态和几个纯函数暴露出来（和 __piEvents 一个路数，不影响使用）
 window.__S = S;
-window.__t = { ...(window.__t || {}), fillThinkingSelect, currentThinkingMap, paintStats, wireCtxInfo, partialArgs, toolCardEl, argsText, argsStats, setBlockPref };
+window.__t = { ...(window.__t || {}), fillThinkingSelect, currentThinkingMap, paintStats, wireCtxInfo, partialArgs, toolCardEl, argsText, argsStats, setBlockPref, onPiEvent, renderMessage, appendMsg };
