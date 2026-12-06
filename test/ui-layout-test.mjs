@@ -167,7 +167,7 @@ try {
     const ds = [...document.querySelectorAll('#transcript details[data-btype="thinking"]')];
     return ds[n] ? ds[n].open : null;
   }, i);
-  const pref = (k) => mb.evaluate((key) => JSON.parse(localStorage.getItem("piweb.blockPref") || "{}")[key], k);
+  const pref = (k) => mb.evaluate((f, key) => (JSON.parse(localStorage.getItem("piweb.blockPref") || "{}")[f] || {})[key], file, k);
   const thinkHandles = await mb.$$('#transcript details[data-btype="thinking"]');
   ok(thinkHandles.length === 2, `fixture 应有两个思考块（实得 ${thinkHandles.length}）`);
   ok((await thinkN(0)) === true && (await thinkN(1)) === true, "思考块默认展开");
@@ -246,6 +246,29 @@ try {
       visible: !!(topEl && (topEl === card || card.contains(topEl))), rows: card.querySelectorAll("dd").length };
   });
   ok(cardVis.ok, `手机点胶囊后统计卡片真的可见（不被顶栏裁掉）：hidden=${cardVis.hidden} 在胶囊下方=${cardVis.belowPill} 可见=${cardVis.visible} ${cardVis.rows} 行`);
+
+  // 偏好按会话存：换一个会话（新会话文件）不受上一个会话的偏好影响
+  const file2 = `${SESS}/2026-01-02T00-00-00-000Z_01a22afb-317a-71a1-8cbc-093e650cac99.jsonl`;
+  fs.writeFileSync(file2, [
+    JSON.stringify({ type: "session", version: 3, id: "01a22afb-317a-71a1-8cbc-093e650cac99", timestamp: "2026-01-02T00:00:00.000Z", cwd: WS }),
+    JSON.stringify({ type: "message", id: "u1", parentId: null, timestamp: "2026-01-02T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: "新会话" }], usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } } }),
+    JSON.stringify({ type: "message", id: "a1", parentId: "u1", timestamp: "2026-01-02T00:00:02.000Z", message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [{ type: "thinking", thinking: "新会话的思考块：应该默认展开，不受上一个会话的收起偏好影响。" }] } }),
+  ].join("\n") + "\n");
+  ok((await pref("thinking")) === false, "上一个会话的思考偏好已记为 false");
+  // 手机上侧栏是抽屉：主区点过别处后已收起，先 ☰ 打开再操作里面的按钮
+  await mb.evaluate(() => { if (!document.body.classList.contains("nav-open")) document.querySelector("#menuBtn").click(); });
+  await sleep(300);
+  await mb.click("#sessionRefreshBtn");
+  await mb.waitForSelector(`[data-sel-key="f:${file2}"]`, { timeout: 15000 });
+  await mb.click(`[data-sel-key="f:${file2}"]`);
+  await mb.waitForFunction(() => document.querySelectorAll('#transcript details[data-btype="thinking"]').length > 0, { timeout: 20000 });
+  await sleep(500);
+  const iso = await mb.evaluate(() => {
+    const ds = [...document.querySelectorAll('#transcript details[data-btype="thinking"]')];
+    return { n: ds.length, open: ds.map((d) => d.open) };
+  });
+  ok(iso.n === 1 && iso.open[0] === true, `新会话思考块默认展开（不受上一个会话收起偏好影响）：${JSON.stringify(iso)}`);
+  ok((await pref("thinking")) === false, "上一个会话的偏好仍是 false（按会话存，互不串）");
 
   console.log("\n全部通过");
 } catch (e) {

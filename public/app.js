@@ -262,9 +262,7 @@ const S = {
   hiddenWs: (() => {
     try { return JSON.parse(localStorage.getItem("piweb.hiddenWs") || "[]"); } catch { return []; }
   })(),           // 从顶栏筛选条里隐藏的配置工作区
-  blockPref: (() => {
-    try { return JSON.parse(localStorage.getItem("piweb.blockPref") || "{}"); } catch { return {}; }
-  })(),           // 同类型块（thinking / toolcard）的展开偏好：切换一个就全类跟随
+
   fsRoot: null,
   roots: null,
   selMode: false,
@@ -1565,12 +1563,23 @@ function refreshStats() {
   _statsTimer = setTimeout(() => { _statsTimer = null; fire(); }, 1000 - (now - _statsAt));
 }
 
-/* 同类型块的展开偏好：只记设置，**不回溯改已有的块**（上面下面的都不动）；
-   以后**新渲染**的同类型块读它（thinking 渲染、toolcard 创建/完成时的默认展开）。
-   null/缺失 = 用各自默认（thinking 默认展开、toolcard 默认收起）。 */
+/* 同类型块的展开偏好，**按会话存**（key = 会话文件 / 会话 id）：
+   - 新会话没有记录 → 用各自默认（thinking 默认展开、toolcard 默认收起），不受别的会话影响；
+   - 某个会话里的展开/关闭只写它自己的记录，只影响**该会话后续新渲染**的同类型块；
+   - 不回溯改已有的块（上面下面的都不动）。 */
+const BLOCK_PREF_KEY = "piweb.blockPref";
+const blockPrefStore = () => {
+  try { const v = JSON.parse(localStorage.getItem(BLOCK_PREF_KEY) || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; }
+};
+const blockPrefKey = () => S.current?.sessionFile || S.current?.id || "__eph";
+const curBlockPref = () => blockPrefStore()[blockPrefKey()] || {};
 function setBlockPref(type, open) {
-  S.blockPref[type] = open;
-  try { localStorage.setItem("piweb.blockPref", JSON.stringify(S.blockPref)); } catch {}
+  const store = blockPrefStore();
+  const key = blockPrefKey();
+  store[key] = { ...(store[key] || {}), [type]: open };
+  const ks = Object.keys(store);
+  while (ks.length > 30) delete store[ks.shift()];   // 只留最近 30 个会话的偏好
+  try { localStorage.setItem(BLOCK_PREF_KEY, JSON.stringify(store)); } catch {}
   updateCollapseFloat();
 }
 
@@ -1978,7 +1987,7 @@ function toolCardEl(name, args, toolCallId, ts) {
     badge.textContent = kind === "err" ? "错误" : kind === "run" ? "运行中" : "完成";
     badge.className = "badge " + (kind === "err" ? "err" : kind === "ok" ? "ok" : "");
     // 完成后默认收起；用户设过同类型偏好就听偏好的
-    if (kind !== "run") card.open = S.blockPref.toolcard != null ? S.blockPref.toolcard : false;
+    if (kind !== "run") { const p = curBlockPref().toolcard; card.open = p != null ? p : false; }
   };
   card.setTs = (t) => {
     if (!t) return;
@@ -2019,7 +2028,7 @@ function renderMessage(m) {
       const body = el.querySelector(".body");
       for (const c of m.content || []) {
         if (c.type === "text" && c.text.trim()) body.append(h("div", { html: md(c.text) }));
-        else if (c.type === "thinking") body.append(h("details.thinkblock", { "data-btype": "thinking", ...(S.blockPref.thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程"), h("div.thinking", {}, c.thinking || "")));
+        else if (c.type === "thinking") body.append(h("details.thinkblock", { "data-btype": "thinking", ...(curBlockPref().thinking !== false ? { open: "" } : {}) }, h("summary.muted", {}, "思考过程"), h("div.thinking", {}, c.thinking || "")));
         else if (c.type === "toolCall") body.append(toolCardEl(c.name, c.arguments, c.id, msgTs(m)));
       }
       if (m.errorMessage) body.append(h("div.error", {}, m.errorMessage));
@@ -2055,7 +2064,7 @@ function renderMessage(m) {
       const ts = msgTs(m);
       const card = toolCardEl("bash", { command: m.command }, "bash-" + (m.timestamp || Date.now()), ts);
       card.update(m.output || "(无输出)", m.exitCode ? "err" : "ok");
-      card.open = S.blockPref.toolcard != null ? S.blockPref.toolcard : true;
+      { const p = curBlockPref().toolcard; card.open = p != null ? p : true; }
       wrap.append(card);
       break;
     }
@@ -2511,7 +2520,7 @@ async function sendPrompt(kind) {
     inp.value = "";
     const card = toolCardEl("bash", { command: cmd.command }, bashId, Date.now());
     card.setAttribute("data-bash-id", bashId);
-    card.open = S.blockPref.toolcard != null ? S.blockPref.toolcard : true;
+    { const p = curBlockPref().toolcard; card.open = p != null ? p : true; }
     card.update("", "run");
     const pre = card.querySelector("pre.out");
     card.appendOutput = (d) => { pre.textContent += d; scrollToEnd(); };
