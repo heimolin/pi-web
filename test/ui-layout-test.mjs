@@ -332,6 +332,15 @@ try {
     focused: document.activeElement === document.querySelector("#topCwd"),
   }));
   ok(d2.open && !d2.focused, "点 ▾ 只出列表、不出现编辑光标");
+  // 模拟 iOS 键盘弹出/页面滚动把输入框挪走：下拉每帧重算，仍贴实时位置、不盖住
+  await mb.evaluate(() => { const i = document.querySelector("#topCwd"); i.style.position = "relative"; i.style.top = "60px"; });
+  await sleep(300);
+  const d3 = await dsBox();
+  ok(d3 && d3.top >= d3.iBottom - 2, `输入框被挪走后下拉实时跟随、仍不盖住（列表顶=${d3?.top}、编辑框底=${d3?.iBottom}）`);
+  await mb.evaluate(() => { const i = document.querySelector("#topCwd"); i.style.position = ""; i.style.top = ""; });
+  await sleep(200);
+  await mb.evaluate(() => document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })));   // 收尾收起
+  await sleep(200);
 
   console.log("\n全部通过");
 } catch (e) {

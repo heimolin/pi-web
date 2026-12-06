@@ -1050,13 +1050,30 @@ function dsEnsure() {
 function dsPosition() {
   if (!DS.input || !DS.box) return;
   const r = DS.input.getBoundingClientRect();
-  // 水平居中、贴在编辑框正下方：上面照常编辑，下面实时列可选子目录，互不遮挡
-  const w = Math.min(560, Math.max(280, window.innerWidth - 32));
+  // iOS 键盘弹出后页面会被滚动、visualViewport 才是真正可见的视口：水平居中与高度预算都按它算；
+  // top 用输入框实时 rect（fixed 与 rect 同在 layout viewport 坐标系，天然对齐，见 dsTrack 每帧重算）
+  const vv = window.visualViewport || null;
+  const vwW = vv?.width || window.innerWidth;
+  const vwH = vv?.height || window.innerHeight;
+  const offX = vv?.offsetLeft || 0;
+  const offY = vv?.offsetTop || 0;
+  const w = Math.min(560, Math.max(280, vwW - 32));
   DS.box.style.width = `${w}px`;
-  DS.box.style.left = `${Math.round((window.innerWidth - w) / 2)}px`;
-  DS.box.style.top = `${r.bottom + 6}px`;
-  DS.box.style.maxHeight = `${Math.max(140, window.innerHeight - r.bottom - 16)}px`;
+  DS.box.style.left = `${Math.round(offX + (vwW - w) / 2)}px`;
+  DS.box.style.top = `${r.bottom + 6}px`;   // 贴编辑框正下方，不盖住它
+  DS.box.style.maxHeight = `${Math.max(140, vwH - (r.bottom - offY) - 16)}px`;
 }
+
+// 打开期间每帧重算位置：iOS 键盘弹出/页面滚动/布局变化后输入框会移动，
+// 只定位一次就会出现“列表盖住编辑框”“位置偏掉”这类问题
+let dsTrackRaf = 0;
+const dsRaf = (cb) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(cb) : setTimeout(cb, 16));   // jsdom 默认没有 rAF
+function dsTrack() {
+  if (!DS.box || DS.box.classList.contains("hidden")) { dsTrackRaf = 0; return; }
+  dsPosition();
+  dsTrackRaf = dsRaf(dsTrack);
+}
+function dsStartTrack() { if (!dsTrackRaf) dsTrackRaf = dsRaf(dsTrack); }
 
 function dsClose() {
   if (!DS.box) return;
@@ -1114,6 +1131,7 @@ async function dsShow(input, opts = {}) {
   }
   box.classList.remove("hidden");
   dsPosition();
+  dsStartTrack();
   if (opts.selectFirst) dsMove(1);   // ↓ / 点箭头 开开下拉：先高亮第一项，接着按 Enter 就能选
 }
 

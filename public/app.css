@@ -174,7 +174,7 @@ input.path-input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px co
 .path-caret:hover { background: var(--panel-3); color: var(--text); }
 /* 目录下拉面板（贴在输入框下面，高过弹窗） */
 .dirsuggest {
-  position: fixed; z-index: 90; overflow: auto; padding: 4px;
+  position: fixed; z-index: 120; overflow: auto; padding: 4px;   /* 高于弹窗(90)，别被弹窗背景盖住 */
   background: var(--panel); border: 1px solid var(--border-strong); border-radius: var(--r);
   box-shadow: var(--shadow-2);
 }
