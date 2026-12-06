@@ -60,6 +60,7 @@ try {
       { oldText: "旧的一行", newText: "新的行", allowMultiple: true },
     ] } }], usage: { input: 3, output: 4, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse" } }),
     JSON.stringify({ type: "message", id: "r2", parentId: "a2", timestamp: t(5), message: { role: "toolResult", toolCallId: "call2", toolName: "edit", content: [{ type: "text", text: "已编辑 /root/pi-web/src/pi/manager.js" }], isError: false } }),
+    JSON.stringify({ type: "message", id: "a3", parentId: "r2", timestamp: t(6), message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [{ type: "text", text: Array.from({ length: 60 }, (_, i) => `补充说明第 ${i + 1} 行：这段文本只为把会话撑高，让“滑过思考块”在最大滚动处可达。`).join("\n") }], usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop" } }),
   ].join("\n") + "\n");
 
   try {
@@ -186,17 +187,32 @@ try {
   await sleep(250);
   ok((await follow()) === true, "再滚回最底部又恢复跟随");
 
-  // 长块起始位置滚出屏幕后：会话区左上方出现固定“收起”按钮，点它收起
-  await mb.evaluate(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollHeight; });
-  await sleep(300);
-  const float1 = await mb.evaluate(() => {
+  // 前面量“展开”时点过工具卡片 summary（同类型偏好是共享的），这里显式收起，
+  // 保证浮动开关段落里只有思考块开着，断言才对应“只跟当前块”
+  await mb.evaluate(() => window.__t.setBlockPref("toolcard", false));
+  await sleep(200);
+
+  const floatState = () => mb.evaluate(() => {
     const b = document.querySelector("#collapseFloat");
     return { hidden: b.classList.contains("hidden"), text: b.textContent.trim(), top: b.style.top };
   });
-  ok(!float1.hidden, `起始位置滚出屏幕后出现浮动收起按钮（${float1.text}，top=${float1.top}）`);
+  // 滑过展开块（块整体到屏幕上方）：不该再有开关——旧逻辑会给上面的块一直显示
+  await mb.evaluate(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollHeight; });
+  await sleep(300);
+  ok((await floatState()).hidden, "滑过展开块（块整体在屏幕上方）后不显示悬浮开关");
+  // 停在块内（块顶滚出屏幕、块还占着视口顶那条线）：开关出现，且只针对当前块
+  await mb.evaluate(() => {
+    const t = document.querySelector("#transcript");
+    const d = document.querySelector('#transcript details[data-btype="thinking"]');
+    t.scrollTop = d.getBoundingClientRect().top + t.scrollTop + 200;
+  });
+  await sleep(300);
+  const f2 = await floatState();
+  ok(!f2.hidden && f2.text === "收起当前展开的块", `停在块内且块顶出屏才显示开关（${f2.text}，top=${f2.top}）`);
   await mb.click("#collapseFloat");
   await sleep(200);
-  ok(!(await think())?.open, "点浮动按钮收起起始位置在屏幕上方的展开块");
+  ok(!(await think())?.open, "点悬浮开关收起当前展开的块");
+  ok((await floatState()).hidden, "收起后开关消失");
 
 
   // 统计卡片：点胶囊后要真的可见（以前卡片在顶栏里，被顶栏 overflow-x 裁掉——箭头转了却看不见）

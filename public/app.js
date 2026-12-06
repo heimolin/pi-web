@@ -1574,8 +1574,9 @@ function setBlockPref(type, open) {
   updateCollapseFloat();
 }
 
-/* 展开块太长时：起始位置滚出屏幕后，在会话区左上方给一个固定的“收起”按钮，
-   不用翻回块顶去点 summary。只收起起始位置在屏幕上方的展开块，不改同类型默认。 */
+/* 展开块太长时：当前正被读的块顶滚出屏幕后，在会话区左上方给一个固定的“收起”开关。
+   只认“当前块”：块顶已滚出屏幕、但块还占着视口顶那条线；整体滑过去了（块底也在
+   视口顶之上）就不该再有开关，更上面的块更不相干。不改同类型默认。 */
 let collapseFloatList = [];
 function updateCollapseFloat() {
   const t = $("#transcript"), btn = $("#collapseFloat");
@@ -1585,9 +1586,13 @@ function updateCollapseFloat() {
   const bar = t.closest(".panel")?.querySelector(".panel-bar");
   const main = $("#main");
   if (bar && main) btn.style.top = `${Math.round(bar.getBoundingClientRect().bottom - main.getBoundingClientRect().top + 6)}px`;
-  collapseFloatList = [...t.querySelectorAll("details[data-btype]")].filter((d) => d.open && d.getBoundingClientRect().top < tr.top - 4);
+  collapseFloatList = [...t.querySelectorAll("details[data-btype]")].filter((d) => {
+    if (!d.open) return false;
+    const r = d.getBoundingClientRect();
+    return r.top < tr.top - 4 && r.bottom > tr.top + 4;   // 块顶在屏幕上、块还占着视口顶：当前正读它
+  });
   btn.classList.toggle("hidden", collapseFloatList.length === 0);
-  if (collapseFloatList.length) btn.textContent = `收起展开的块（${collapseFloatList.length}）`;
+  if (collapseFloatList.length) btn.textContent = "收起当前展开的块";
 }
 let collapseFloatRaf = 0;
 function scheduleCollapseFloat() {
@@ -3237,4 +3242,4 @@ boot().catch((e) => { console.error(e); toast("启动失败: " + e.message, "err
 
 // 给界面测试用：把状态和几个纯函数暴露出来（和 __piEvents 一个路数，不影响使用）
 window.__S = S;
-window.__t = { ...(window.__t || {}), fillThinkingSelect, currentThinkingMap, paintStats, wireCtxInfo, partialArgs, toolCardEl, argsText, argsStats };
+window.__t = { ...(window.__t || {}), fillThinkingSelect, currentThinkingMap, paintStats, wireCtxInfo, partialArgs, toolCardEl, argsText, argsStats, setBlockPref };
