@@ -210,7 +210,8 @@ function openModal({ title, body, actions = [], width }) {
   }
   host.classList.remove("hidden");
   const first = modal.querySelector("input,textarea,select,button");
-  if (first) setTimeout(() => first.focus(), 30);
+  // 自动聚焦打个标记：目录下拉的 focus 处理器跳过这一次，弹窗打开时不立即弹子目录列表
+  if (first) setTimeout(() => { first.__autoFocus = true; first.focus(); delete first.__autoFocus; }, 30);
   return new Promise((resolve) => (modalResolve = resolve));
 }
 function closeModal(value) {
@@ -1165,7 +1166,9 @@ function attachDirSuggest(input, { apply = true } = {}) {
     dsShow(input, { selectFirst: true });
   });
   wrap.append(caret);
-  input.addEventListener("focus", () => dsShow(input));
+  // 弹窗打开时的自动聚焦不弹列表（不然一进弹窗就糊一层下拉）；点输入框或打字才列
+  input.addEventListener("focus", () => { if (input.__autoFocus) return; dsShow(input); });
+  input.addEventListener("click", () => dsShow(input));
   input.addEventListener("input", () => { clearTimeout(DS.timer); DS.timer = setTimeout(() => dsShow(input), 200); });
   input.addEventListener("blur", () => setTimeout(() => { if (DS.input === input) dsClose(); }, 200));
   input.addEventListener("keydown", (e) => dsKeys(e, input));
