@@ -1565,12 +1565,12 @@ function refreshStats() {
   _statsTimer = setTimeout(() => { _statsTimer = null; fire(); }, 1000 - (now - _statsAt));
 }
 
-/* 同类型块的展开偏好：切换一个块的 summary 就全类（含以后新渲染的）跟随。
+/* 同类型块的展开偏好：只记设置，**不回溯改已有的块**（上面下面的都不动）；
+   以后**新渲染**的同类型块读它（thinking 渲染、toolcard 创建/完成时的默认展开）。
    null/缺失 = 用各自默认（thinking 默认展开、toolcard 默认收起）。 */
 function setBlockPref(type, open) {
   S.blockPref[type] = open;
   try { localStorage.setItem("piweb.blockPref", JSON.stringify(S.blockPref)); } catch {}
-  for (const d of $$('#transcript details[data-btype="' + type + '"]')) d.open = open;
   updateCollapseFloat();
 }
 
@@ -2616,12 +2616,16 @@ function wireComposer() {
       const selecting = sel && !sel.isCollapsed && sel.anchorNode && args.contains(sel.anchorNode);
       if (selecting || args.scrollHeight > args.clientHeight + 2) return;
     }
-    e.preventDefault();                                   // 挡掉“只收这一个”，改成全类跟随
+    // 让这一个块原生收/展；只把偏好记下来，给以后新渲染的同类型块用
     setBlockPref(d.dataset.btype, !d.open);
   });
-  // 浮动的“收起展开的块”：只收起起始位置滚出屏幕上方的展开块
+  // 浮动的“收起当前展开的块”：只给当前正被读的块显示；点它收起当前块，并记偏好给新块
   $("#collapseFloat")?.addEventListener("click", () => {
-    for (const d of collapseFloatList) d.open = false;
+    const first = collapseFloatList[0];
+    if (first) {
+      first.open = false;
+      setBlockPref(first.dataset.btype, false);
+    }
     collapseFloatList = [];
     updateCollapseFloat();
   });

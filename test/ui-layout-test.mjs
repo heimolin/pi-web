@@ -55,7 +55,8 @@ try {
       { type: "thinking", thinking: Array.from({ length: 80 }, (_, i) => `第 ${i + 1} 行思考：这里值得展开看很久，内容长到把会话撑出滚动条。`).join("\n") },
       { type: "toolCall", id: "call1", name: "bash", arguments: { command: CMD } } ], usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse" } }),
     JSON.stringify({ type: "message", id: "r1", parentId: "a1", timestamp: t(3), message: { role: "toolResult", toolCallId: "call1", toolName: "bash", content: [{ type: "text", text: "输出 1\n输出 2" }], isError: false } }),
-    JSON.stringify({ type: "message", id: "a2", parentId: "r1", timestamp: t(4), message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [{ type: "toolCall", id: "call2", name: "edit", arguments: { path: "/root/pi-web/src/pi/manager.js", edits: [
+    JSON.stringify({ type: "message", id: "a2b", parentId: "r1", timestamp: t(3), message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [{ type: "thinking", thinking: Array.from({ length: 40 }, (_, i) => `第二个思考块第 ${i + 1} 行：用来验证“已有的块不跟随、只有新产生的跟随偏好”。`).join("\n") }], usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop" } }),
+    JSON.stringify({ type: "message", id: "a2", parentId: "a2b", timestamp: t(4), message: { role: "assistant", provider: "local", model: "Qwen4-35B-A3B-UD-Q4_K_XL", content: [{ type: "toolCall", id: "call2", name: "edit", arguments: { path: "/root/pi-web/src/pi/manager.js", edits: [
       { oldText: "if (idleMs > this.cfg.idleShutdownMs) {\n  this.close(s.meta.id);\n}", newText: "const live = this.liveWorkFor(s);\nif (live) return;\nif (idleMs > this.cfg.idleShutdownMs) {\n  this.close(s.meta.id);\n}" },
       { oldText: "旧的一行", newText: "新的行", allowMultiple: true },
     ] } }], usage: { input: 3, output: 4, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "toolUse" } }),
@@ -161,18 +162,24 @@ try {
   ok(m2.args.h >= m2.scrollH - 1, `手机展开后全铺开（${m2.args.h}px）`);
   ok(m2.copy && m2.copy.w > 20, `手机展开时「复制」在右上角可见（${m2.copy.w}px）`);
 
-  // 思考块：默认展开；点 summary 切换会“全类跟随”（setBlockPref + localStorage）
-  const think = () => mb.evaluate(() => {
-    const d = document.querySelector('#transcript details[data-btype="thinking"]');
-    return d ? { open: d.open } : null;
-  });
-  ok((await think())?.open, "思考块默认展开");
-  await mb.click('#transcript details[data-btype="thinking"] summary');
+  // 思考块：默认展开；点 summary 只收/展这一个块 + 记偏好（新产生的同类型块跟随，已有的都不动）
+  const thinkN = (i) => mb.evaluate((n) => {
+    const ds = [...document.querySelectorAll('#transcript details[data-btype="thinking"]')];
+    return ds[n] ? ds[n].open : null;
+  }, i);
+  const pref = (k) => mb.evaluate((key) => JSON.parse(localStorage.getItem("piweb.blockPref") || "{}")[key], k);
+  const thinkHandles = await mb.$$('#transcript details[data-btype="thinking"]');
+  ok(thinkHandles.length === 2, `fixture 应有两个思考块（实得 ${thinkHandles.length}）`);
+  ok((await thinkN(0)) === true && (await thinkN(1)) === true, "思考块默认展开");
+  await (await thinkHandles[0].$("summary")).click();
   await sleep(200);
-  ok(!(await think())?.open, "点思考块 summary：整类收起（同类型块保持同一设置）");
-  await mb.click('#transcript details[data-btype="thinking"] summary');
+  ok((await thinkN(0)) === false, "点第一个思考块的 summary：只收这一个块");
+  ok((await thinkN(1)) === true, "下面已有的第二个思考块不跟着收（已有块不跟随）");
+  ok((await pref("thinking")) === false, "并记下偏好（新产生的同类型块才跟随）");
+  await (await thinkHandles[0].$("summary")).click();
   await sleep(200);
-  ok((await think())?.open, "再点一下：整类展开");
+  ok((await thinkN(0)) === true, "再点一下展开这一个块");
+  ok((await pref("thinking")) === true, "偏好更新为展开");
 
   // 跟随：轻轻上翻脱离，滚回最底恢复
   // （前面点 summary 时 puppeteer 会把页面滚到顶部，此刻已不跟随）
@@ -187,9 +194,11 @@ try {
   await sleep(250);
   ok((await follow()) === true, "再滚回最底部又恢复跟随");
 
-  // 前面量“展开”时点过工具卡片 summary（同类型偏好是共享的），这里显式收起，
-  // 保证浮动开关段落里只有思考块开着，断言才对应“只跟当前块”
-  await mb.evaluate(() => window.__t.setBlockPref("toolcard", false));
+  // 前面量“展开”时点过工具卡片 summary，这里真点把它收回去（新语义不回溯已有块），
+  // 保证浮动开关段落里只有思考块开着
+  for (const c of await mb.$$('#transcript details[data-btype="toolcard"]')) {
+    if (await mb.evaluate((el) => el.open, c)) await (await c.$("summary")).click();
+  }
   await sleep(200);
 
   const floatState = () => mb.evaluate(() => {
@@ -211,8 +220,13 @@ try {
   ok(!f2.hidden && f2.text === "收起当前展开的块", `停在块内且块顶出屏才显示开关（${f2.text}，top=${f2.top}）`);
   await mb.click("#collapseFloat");
   await sleep(200);
-  ok(!(await think())?.open, "点悬浮开关收起当前展开的块");
-  ok((await floatState()).hidden, "收起后开关消失");
+  ok((await thinkN(0)) === false, "点悬浮开关收起当前展开的块");
+  ok((await thinkN(1)) === true, "下面已有的思考块不跟着收（只有新产生的跟随偏好）");
+  // 收起 #0 后内容上移、视口可能正好落进 #1（开关为当前块再次出现是对的）；
+  // 滚到不在任何展开块里（滑过它）的位置，开关才该消失
+  await mb.evaluate(() => { const t = document.querySelector("#transcript"); t.scrollTop = t.scrollHeight; });
+  await sleep(300);
+  ok((await floatState()).hidden, "滑过展开块后开关消失");
 
 
   // 统计卡片：点胶囊后要真的可见（以前卡片在顶栏里，被顶栏 overflow-x 裁掉——箭头转了却看不见）
