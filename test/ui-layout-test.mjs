@@ -304,6 +304,35 @@ try {
   await mb.evaluate(() => window.__t.onPiEvent({ type: "message_end", message: null }));   // 清掉实时壳
   await sleep(200);
 
+  // 目录下拉：水平居中、贴编辑框正下方（不盖住编辑框）、与编辑并存；点 ▾ 不抢编辑光标
+  const dsBox = () => mb.evaluate(() => {
+    const b = document.querySelector(".dirsuggest");
+    if (!b || b.classList.contains("hidden")) return null;
+    const br = b.getBoundingClientRect();
+    const ir = document.querySelector("#topCwd").getBoundingClientRect();
+    return { top: Math.round(br.top), iBottom: Math.round(ir.bottom),
+      centerOff: Math.round(Math.abs((br.left + br.right) / 2 - window.innerWidth / 2)),
+      focused: document.activeElement === document.querySelector("#topCwd") };
+  });
+  await (await mb.$("#topCwd")).click();          // 真鼠标点：mousedown 会聚焦，编辑+列表并存
+  await sleep(500);
+  const d1 = await dsBox();
+  ok(d1 && d1.top >= d1.iBottom - 2, `下拉贴在编辑框正下方、不盖住它（列表顶=${d1?.top}、编辑框底=${d1?.iBottom}）`);
+  ok(d1 && d1.centerOff <= 4, `下拉水平居中（距中心 ${d1?.centerOff}px）`);
+  ok(d1 && d1.focused, "点编辑框后仍保持焦点、可直接编辑（并存）");
+  await mb.evaluate(() => document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })));   // 收起来
+  await sleep(250);
+  await mb.evaluate(() => document.querySelector("#topCwd").blur());
+  await sleep(250);
+  const caretH = await mb.evaluateHandle(() => document.querySelector("#topCwd").nextElementSibling);
+  await caretH.asElement().click();
+  await sleep(500);
+  const d2 = await mb.evaluate(() => ({
+    open: !document.querySelector(".dirsuggest")?.classList.contains("hidden"),
+    focused: document.activeElement === document.querySelector("#topCwd"),
+  }));
+  ok(d2.open && !d2.focused, "点 ▾ 只出列表、不出现编辑光标");
+
   console.log("\n全部通过");
 } catch (e) {
   console.error("✗ 失败:", e.message);

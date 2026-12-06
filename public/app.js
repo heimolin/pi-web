@@ -1050,10 +1050,11 @@ function dsEnsure() {
 function dsPosition() {
   if (!DS.input || !DS.box) return;
   const r = DS.input.getBoundingClientRect();
-  const w = Math.max(220, Math.min(r.width || 240, window.innerWidth - 16));
+  // 水平居中、贴在编辑框正下方：上面照常编辑，下面实时列可选子目录，互不遮挡
+  const w = Math.min(560, Math.max(280, window.innerWidth - 32));
   DS.box.style.width = `${w}px`;
-  DS.box.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
-  DS.box.style.top = `${r.bottom + 4}px`;
+  DS.box.style.left = `${Math.round((window.innerWidth - w) / 2)}px`;
+  DS.box.style.top = `${r.bottom + 6}px`;
   DS.box.style.maxHeight = `${Math.max(140, window.innerHeight - r.bottom - 16)}px`;
 }
 
@@ -1162,7 +1163,7 @@ function attachDirSuggest(input, { apply = true } = {}) {
     e.preventDefault();
     e.stopPropagation();
     if (DS.input === input && DS.box && !DS.box.classList.contains("hidden")) { dsClose(); return; }
-    input.focus();
+    // 不 input.focus()：点 ▾ 只出列表，不出现编辑光标
     dsShow(input, { selectFirst: true });
   });
   wrap.append(caret);
