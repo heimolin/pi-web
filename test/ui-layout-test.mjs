@@ -221,6 +221,12 @@ try {
   await mb.click("#collapseFloat");
   await sleep(200);
   ok((await thinkN(0)) === false, "点悬浮开关收起当前展开的块");
+  const rv = await mb.evaluate(() => {
+    const t = document.querySelector("#transcript");
+    const d = [...t.querySelectorAll('details[data-btype="thinking"]')][0];
+    return { top: Math.round(d.getBoundingClientRect().top), trTop: Math.round(t.getBoundingClientRect().top) };
+  });
+  ok(rv.top >= rv.trTop - 2, `收起后视口自动回到折叠块标题处（块顶=${rv.top}、视口顶=${rv.trTop}，不用手动往上翻）`);
   ok((await thinkN(1)) === true, "下面已有的思考块不跟着收（只有新产生的跟随偏好）");
   // 收起 #0 后内容上移、视口可能正好落进 #1（开关为当前块再次出现是对的）；
   // 滚到不在任何展开块里（滑过它）的位置，开关才该消失

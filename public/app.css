@@ -178,6 +178,8 @@ input.path-input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px co
   background: var(--panel); border: 1px solid var(--border-strong); border-radius: var(--r);
   box-shadow: var(--shadow-2);
 }
+/* 弹窗内的目录列表：文档流、贴输入框正后方（跟着弹窗滚，盖不住编辑框） */
+.dirsuggest.inline { position: static; width: auto; margin: 2px 0 0; max-height: 40vh; box-shadow: var(--shadow-1); }
 .dirsuggest .ds-head {
   position: sticky; top: 0; z-index: 1; padding: 6px 8px 3px;
   font: 11px/1.4 var(--mono); color: var(--muted); background: var(--panel);

@@ -1069,7 +1069,7 @@ function dsPosition() {
 let dsTrackRaf = 0;
 const dsRaf = (cb) => (typeof requestAnimationFrame === "function" ? requestAnimationFrame(cb) : setTimeout(cb, 16));   // jsdom 默认没有 rAF
 function dsTrack() {
-  if (!DS.box || DS.box.classList.contains("hidden")) { dsTrackRaf = 0; return; }
+  if (!DS.box || DS.box.classList.contains("hidden") || DS.box.classList.contains("inline")) { dsTrackRaf = 0; return; }
   dsPosition();
   dsTrackRaf = dsRaf(dsTrack);
 }
@@ -1130,8 +1130,19 @@ async function dsShow(input, opts = {}) {
     }
   }
   box.classList.remove("hidden");
-  dsPosition();
-  dsStartTrack();
+  const inModal = !!input.closest(".modal");
+  const wrap = input.closest(".path-suggest-wrap");
+  box.classList.toggle("inline", inModal);
+  if (inModal && wrap) {
+    // 弹窗里走文档流：列表插在输入框正后方，跟着弹窗一起滚——物理上不可能盖住编辑框，
+    // 也完全绕开 iOS 键盘那套 fixed/visualViewport 坐标对不上的问题；满宽=视觉上水平居中
+    wrap.parentNode.insertBefore(box, wrap.nextSibling);
+    box.style.width = ""; box.style.left = ""; box.style.top = ""; box.style.maxHeight = "";
+  } else {
+    if (box.parentNode !== document.body) document.body.append(box);
+    dsPosition();
+    dsStartTrack();
+  }
   if (opts.selectFirst) dsMove(1);   // ↓ / 点箭头 开开下拉：先高亮第一项，接着按 Enter 就能选
 }
 
@@ -1604,6 +1615,16 @@ function setBlockPref(type, open) {
   while (ks.length > 30) delete store[ks.shift()];   // 只留最近 30 个会话的偏好
   try { localStorage.setItem(BLOCK_PREF_KEY, JSON.stringify(store)); } catch {}
   updateCollapseFloat();
+}
+
+/* 收起一个起始位置在屏幕上方的块之后，把视口移回块标题处（留 8px），
+   不然收起后界面停在块下方一点，得手动往上翻才看得到折叠结果 */
+function revealCollapsed(el) {
+  if (!el || el.open) return;
+  const t = $("#transcript");
+  if (!t) return;
+  const d = el.getBoundingClientRect().top - t.getBoundingClientRect().top;
+  if (d < 0) t.scrollTop = Math.max(0, t.scrollTop + d - 8);
 }
 
 /* 展开块太长时：当前正被读的块顶滚出屏幕后，在会话区左上方给一个固定的“收起”开关。
@@ -2667,7 +2688,9 @@ function wireComposer() {
       if (selecting || args.scrollHeight > args.clientHeight + 2) return;
     }
     // 让这一个块原生收/展；只把偏好记下来，给以后新渲染的同类型块用
+    const wasOpen = d.open;
     setBlockPref(d.dataset.btype, !d.open);
+    if (wasOpen) requestAnimationFrame(() => revealCollapsed(d));   // 原生 toggle 在默认行为里，下一帧再回滚视口
   });
   // 浮动的“收起当前展开的块”：只给当前正被读的块显示；点它收起当前块，并记偏好给新块
   $("#collapseFloat")?.addEventListener("click", () => {
@@ -2675,6 +2698,7 @@ function wireComposer() {
     if (first) {
       first.open = false;
       setBlockPref(first.dataset.btype, false);
+      revealCollapsed(first);
     }
     collapseFloatList = [];
     updateCollapseFloat();

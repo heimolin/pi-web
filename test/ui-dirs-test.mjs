@@ -179,10 +179,15 @@ try {
     assert.ok($("#modal").classList.contains("hidden") === false || $("#nsCwd"), "新建会话弹窗应打开");
     assert.equal($("#nsCwd").value, WS_B, `选中芯片后新建会话默认该目录（实得 ${$("#nsCwd").value}）`);
     // 弹窗打开时（自动聚焦）不默认弹子目录列表；点了输入框才列
-    assert.ok(doc.querySelector(".dirsuggest")?.classList.contains("hidden"), "弹窗打开时不默认弹子目录列表");
+    { const b = doc.querySelector(".dirsuggest"); assert.ok(!b || b.classList.contains("hidden"), "弹窗打开时不默认弹子目录列表"); }
     $("#nsCwd").click();
     await sleep(500);
     assert.ok(!doc.querySelector(".dirsuggest")?.classList.contains("hidden"), "点输入框后才列出子目录");
+    // 弹窗里的列表走文档流（inline）：插在输入框 wrap 正后方，不设 left/top
+    const dsBoxEl = doc.querySelector(".dirsuggest");
+    assert.ok(dsBoxEl.classList.contains("inline"), "弹窗内列表为文档流模式（inline）");
+    assert.ok($("#nsCwd").closest(".path-suggest-wrap").nextSibling === dsBoxEl, "列表插在输入框 wrap 正后方（流式、在下方）");
+    assert.equal(dsBoxEl.style.left, "", "inline 模式不设 left/top");
     console.log("✓ 新建会话弹窗：子目录列表点输入框才弹，打开时不弹");
     console.log("✓ 点工作区芯片后，新建会话默认在芯片目录下（", $("#nsCwd").value, "）");
     [...doc.querySelectorAll("#modal .btn")].find((b) => b.textContent === "取消")?.click();
