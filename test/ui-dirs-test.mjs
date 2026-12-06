@@ -194,6 +194,21 @@ try {
     await sleep(200);
   }
 
+  // 新建会话成功后：直接进会话界面 + 收齐左侧会话列表（手机抽屉）
+  {
+    w.document.body.classList.add("nav-open");   // 模拟手机上抽屉开着的状态
+    const before = w.__S.current?.sessionFile || "";
+    $("#newSessionBtn").click();
+    await sleep(400);
+    $("#nsCwd").value = WS_A;
+    [...doc.querySelectorAll(".modal-row button")].find((b) => !/取消/.test(b.textContent)).click();
+    // 等会话文件真的换成新建的那个（用旧 current 判断会假通过；启动 pi 要几秒）
+    for (let i = 0; i < 200 && (w.__S.current?.sessionFile || "") === before; i++) await sleep(100);
+    assert.ok((w.__S.current?.sessionFile || "") !== before && w.__S.current?.sessionFile, "新建会话应已接入（会话文件已换新）");
+    assert.ok(!w.document.body.classList.contains("nav-open"), "新建成功后应收齐左侧会话列表");
+    console.log("✓ 新建会话成功后直接进会话界面并收齐左侧列表");
+  }
+
   dom.window.close();
   console.log("\n全部通过");
 } catch (e) {

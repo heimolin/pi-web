@@ -996,6 +996,7 @@ async function switchSessionFlow() {
         data = await api("/api/launch", { method: "POST", body: { sessionPath: target.file, cwd: here } });
       } else throw e;
     }
+    closeNav();   // 换过去就直接看会话，收齐左侧列表（手机抽屉）
     await attachLaunched(data.session, !data.reused);
     toast(`已换到 ${data.session.sessionName || data.session.label || "会话"} · 目录 ${here}` +
       (closeOld && oldRunning ? "（原进程已关）" : "（原进程保留，列表可再打开）"));
@@ -1333,6 +1334,9 @@ async function newSessionDialog() {
       // 先关对话框再接入会话（接入要加载消息/工作区，会耗时间；
       // 拖着不关会导致 Esc 与后续 closeModal 相互踩踏）
       closeModal(true);
+      // 创建成功就直接进会话界面：切到会话页 + 收齐左侧会话列表（手机抽屉；桌面是常设列，no-op）
+      switchTab("chat");
+      closeNav();
       await attachLaunched(data.session, true);
     } catch (e) {
       // 失败时不关弹窗：原因直接写在表单下方，右上角 toast 作为补充
