@@ -1460,6 +1460,9 @@ async function loadHistory(c) {
 /* ---------------- session bar / model selects ---------------- */
 function paintSessionBar() {
   const s = S.current;
+  // 没打开会话时，顶栏的模型 / 思考强度 / 引导 / 统计胶囊都是空的（或只有占位符），
+  // 看着像坏了 —— 直接收起来，打开会话再出现
+  for (const sel of ["#modelSelect", "#thinkingSelect", "#steeringSelect"]) $(sel)?.classList.toggle("hidden", !s);
   const cwdBox = $("#topCwd");
   if (cwdBox && document.activeElement === cwdBox) { /* 用户正在输入，别打断 */ }
   else if (cwdBox) cwdBox.value = s ? s.cwd : (S.cwdPref || S.fsRoot || "");
@@ -1469,6 +1472,7 @@ function paintSessionBar() {
     $("#topSession").textContent = "未打开会话";
     $("#topSession").classList.remove("clickable");
     $("#switchSessionBtn").hidden = true;
+    paintStats(null);   // 统计胶囊也收起来（.ctx:empty 会隐藏）
     return;
   }
   $("#sessionTitle").textContent = s.sessionName || s.label || ("会话 " + String(s.sessionId || s.id).slice(0, 8));
@@ -3316,7 +3320,11 @@ async function boot() {
   $("#topCwd").addEventListener("change", () => applyTopCwd());
 
   switchTab("chat");
-  await Promise.all([loadSessions(), loadFsRoots(), api("/api/pi/info").then((i) => (S.info = i)).catch(() => {}), loadSettings().catch(() => {})]);
+  // 先把顶栏画出来（没会话就收起空胶囊），别等下面可能很慢的 /api/pi/info / loadSettings
+  paintSessionBar();
+  try {
+    await Promise.all([loadSessions(), loadFsRoots(), api("/api/pi/info").then((i) => (S.info = i)).catch(() => {}), loadSettings().catch(() => {})]);
+  } catch { /* 某个慢接口挂了也不影响顶栏和会话列表 */ }
   setstatus("");
 }
 

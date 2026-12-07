@@ -83,6 +83,15 @@ try {
   for (let i = 0; i < 80 && $("#app").classList.contains("hidden"); i++) await sleep(100);
   await sleep(500);
 
+  // 没打开会话时：模型 / 思考强度 / 引导 / 统计胶囊都是空的，应直接收起（不显示空胶囊）
+  {
+    // 下拉靠 .hidden 类隐藏；统计胶囊靠 .ctx:empty（没内容就 display:none），两种都算“不显示”
+    const selHidden = ["#modelSelect", "#thinkingSelect", "#steeringSelect"].every((sel) => $(sel)?.classList.contains("hidden"));
+    const ctxEmpty = !$("#ctxInfo") || $("#ctxInfo").children.length === 0;
+    assert.ok(selHidden && ctxEmpty, `无会话时顶栏胶囊应不显示（下拉隐藏=${selHidden}、统计为空=${ctxEmpty}）`);
+    console.log("✓ 无会话时模型/思考/引导/统计胶囊都不显示（没有空胶囊）");
+  }
+
   // 打开 A：列表默认只看当前目录
   doc.querySelector(`[data-sel-key="f:${fileA}"]`).click();
   for (let i = 0; i < 120 && $("#topCwd").value !== WS_A; i++) await sleep(150);
@@ -206,7 +215,10 @@ try {
     for (let i = 0; i < 200 && (w.__S.current?.sessionFile || "") === before; i++) await sleep(100);
     assert.ok((w.__S.current?.sessionFile || "") !== before && w.__S.current?.sessionFile, "新建会话应已接入（会话文件已换新）");
     assert.ok(!w.document.body.classList.contains("nav-open"), "新建成功后应收齐左侧会话列表");
-    console.log("✓ 新建会话成功后直接进会话界面并收齐左侧列表");
+    const shown = ["#modelSelect", "#thinkingSelect", "#steeringSelect"]
+      .map((sel) => $(sel) && !$(sel).classList.contains("hidden"));
+    assert.ok(shown.every(Boolean), `有会话后模型/思考/引导胶囊应出现（实见 ${shown}）`);
+    console.log("✓ 新建会话成功后直接进会话界面并收齐左侧列表，顶栏胶囊出现");
   }
 
   dom.window.close();
