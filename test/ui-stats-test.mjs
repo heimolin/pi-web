@@ -50,6 +50,9 @@ try {
     { type: "message", id: "re", parentId: "ae", timestamp: t(5), message: { role: "toolResult", toolCallId: "e1", toolName: "edit", content: [{ type: "text", text: "已编辑 /tmp/b.md" }], details: { diff: DIFF, patch: "", firstChangedLine: 10 }, isError: false } },
     // 还在跑的 edit：没有结果，只能按参数估算
     { type: "message", id: "ae2", parentId: "re", timestamp: t(6), message: { role: "assistant", provider: "local", model: "t", content: [{ type: "toolCall", id: "e2", name: "edit", arguments: { path: "/tmp/c.md", edits: [{ oldText: "x", newText: "1\n2\n3" }] } }], usage: { input: 1, output: 1 }, stopReason: "toolUse" } },
+    // 两条已完成的 assistant 消息，带 durationMs + output：平均吞吐 =(100+200)/((2000+4000)/1000)=50 tok/s
+    { type: "message", id: "as1", parentId: "ae2", timestamp: t(7), message: { role: "assistant", provider: "local", model: "t", content: [{ type: "text", text: "第一段回复" }], usage: { input: 5, output: 100 }, durationMs: 2000, stopReason: "stop" } },
+    { type: "message", id: "as2", parentId: "as1", timestamp: t(8), message: { role: "assistant", provider: "local", model: "t", content: [{ type: "text", text: "第二段回复" }], usage: { input: 5, output: 200 }, durationMs: 4000, stopReason: "stop" } },
   ];
   fs.writeFileSync(file, es.map((x) => JSON.stringify(x)).join("\n") + "\n");
 
@@ -111,7 +114,7 @@ try {
   const served = await (await fetch(`${BASE}/app.js`)).text();
   assert.ok(served.includes("ctx-card") && served.includes("keyOk"),
     "服务端给的 app.js 不是最新版（缺 ctx-card/keyOk）——重启 pi-web 或清缓存");
-  window.eval(`;window.__t = { paintStats, wireCtxInfo, partialArgs, toolCardEl, argsText, argsStats };`);
+  window.eval(`;window.__t = { paintStats, wireCtxInfo, partialArgs, toolCardEl, argsText, argsStats, speedTokPerSec: () => speedTokPerSec() };`);
   const { partialArgs: pArgs, toolCardEl: mkCard, wireCtxInfo, paintStats } = window.__t;
   assert.ok(pArgs && mkCard && wireCtxInfo && paintStats, "页面里要能取到这几个函数（改了名字就同步这里）");
   // ---- 统计卡片：胶囊上看不全的数字，点一下全在（手机端就是靠这个）----
@@ -134,6 +137,24 @@ try {
   assert.equal(label("费用"), "$0.1234");
   assert.equal(label("消息 / 工具调用"), "421 条 / 96 次");
   console.log("✓ 统计卡片 8 项数字齐全（上下文占用/窗口 tokens/in/out/缓存读/合计/费用/消息与工具调用）");
+
+  // ---- 平均吞吐：显示在输入框下“运行中”右边（#runSpeed），只统计已完成的 assistant 消息 ----
+  {
+    // 等历史里的 assistant 消息渲染完（速度累加发生在 renderMessage）
+    for (let i = 0; i < 200 && !doc.querySelector(".msg.assistant"); i++) await sleep(100);
+    await sleep(300);
+    const rs = doc.querySelector("#runSpeed");
+    assert.ok(rs, "应有 #runSpeed 胶囊（在 #runState 右边）");
+    assert.ok(!rs.classList.contains("hidden"), "有已完成消息时速度胶囊应显示");
+    assert.equal(rs.querySelector(".rs-val")?.textContent.trim(), "50.0 token/s", "速度 =(100+200)/((2000+4000)/1000)=50.0 token/s");
+    assert.match(rs.querySelector(".rs-label")?.textContent || "", /平均吞吐/, "标签应是「平均吞吐：」");
+    // 位置：紧跟在 #runState 后面
+    assert.ok(doc.querySelector("#runState"), "应有 #runState");
+    assert.equal(rs.previousElementSibling?.id, "runState", "#runSpeed 应紧跟在 #runState 右边");
+    // 统计卡片里不再有速度行（已挪走）
+    assert.equal(label("平均输出速度"), null, "统计卡片里不应再有速度行");
+    console.log("✓ 「运行中」右边纯文字显示 平均吞吐：50.0 token/s（标签稍淡、数值加粗，只算已完成消息）");
+  }
 
   // 点胶囊展开，点别处收起；展开状态下再来一次统计更新不会把卡片重建（也不会被重置）
   pill.click();   // jsdom 没有 HTMLElement.click() 之外的派发方式；MouseEvent 构造里的 target 也不会被覆盖

@@ -1430,6 +1430,7 @@ const HIST_PAGE = 300;
 
 async function loadHistory(c) {
   S.hist = { source: null, file: null, older: 0, cursor: null, error: null, fileError: null, fetching: false };
+  resetSpeed();   // 换会话/重载历史：速度累加器重新从这条会话的消息算
   if (!c) return;
   // 会话文件：pi 报的当前文件优先；get_state 没通时用“就是从哪个文件打开的”（meta.openedSession）
   const file = S.current?.sessionFile || S.current?.openedSession;
@@ -1752,6 +1753,7 @@ function wireCtxInfo() {
 /* ---------------- transcript rendering ---------------- */
 function clearTranscript() {
   $("#transcript").innerHTML = "";
+  resetSpeed();
   live = null;
   pinnedTop = 0;    // 切会话时重置位置基准（否则接入瞬间的增量误判成“用户上翻了”）
   collapseFloatList = [];
@@ -2074,6 +2076,25 @@ const syncThinkPreview = (inner) => {
   if (pv) pv.textContent = lastThinkLine(inner.textContent);
 };
 
+/* 平均吞吐：只统计**已完成**的 assistant 消息（有 durationMs + usage.output），
+   正在流式输出的那条要等 message_end 渲染后才计入。Σ输出 tokens ÷ Σ生成秒数。 */
+let speedTok = 0, speedMs = 0;
+function resetSpeed() { speedTok = 0; speedMs = 0; updateRunSpeed(); }
+function accSpeed(m) {
+  const d = m?.durationMs, o = m?.usage?.output;
+  if (typeof d === "number" && d > 0 && typeof o === "number" && o > 0) { speedTok += o; speedMs += d; updateRunSpeed(); }
+}
+const speedTokPerSec = () => (speedMs > 0 ? speedTok / (speedMs / 1000) : null);
+// 速度显示在输入框下“运行中”胶囊右边；没数据（没会话/没已完成消息）就隐藏
+function updateRunSpeed() {
+  const el = $("#runSpeed");
+  if (!el) return;
+  const v = speedTokPerSec();
+  if (v == null) { el.classList.add("hidden"); return; }
+  el.querySelector(".rs-val").textContent = `${v.toFixed(1)} token/s`;
+  el.classList.remove("hidden");
+}
+
 function renderMessage(m) {
   const wrap = document.createElement("div");
   switch (m?.role) {
@@ -2098,6 +2119,7 @@ function renderMessage(m) {
         else if (c.type === "toolCall") body.append(toolCardEl(c.name, c.arguments, c.id, msgTs(m)));
       }
       if (m.errorMessage) body.append(h("div.error", {}, m.errorMessage));
+      accSpeed(m);   // 已完成的 assistant 消息计入平均吞吐
       const u = m.usage;
       if (u) el.querySelector(".who").append(h("span.badge", {}, `in ${fmtNum(u.input)} out ${fmtNum(u.output)} $${(u.cost?.total || 0).toFixed(4)}`));
       if (m.stopReason === "aborted") el.querySelector(".who").append(h("span.badge.err", {}, "已中止"));
